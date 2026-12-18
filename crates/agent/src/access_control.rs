@@ -35,14 +35,15 @@ pub struct Authorizer {
     type_module: EntityTypeName,
 }
 
-struct GrpcMethod {
-    module_name: String,
-    service_name: String,
-    grpc_service: String,
-    method_name: String,
+#[derive(Clone, Copy)]
+struct GrpcMethod<'a> {
+    module_name: &'a str,
+    service_name: &'a str,
+    grpc_service: &'a str,
+    method_name: &'a str,
 }
 
-fn parse_grpc_method(full_method: &str) -> Result<GrpcMethod, Status> {
+fn parse_grpc_method(full_method: &str) -> Result<GrpcMethod<'_>, Status> {
     let trimmed_method = full_method.trim_start_matches('/');
     let Some((service_name, method_name)) = trimmed_method.rsplit_once('/') else {
         return Err(Status::invalid_argument(format!(
@@ -56,18 +57,18 @@ fn parse_grpc_method(full_method: &str) -> Result<GrpcMethod, Status> {
     };
 
     Ok(GrpcMethod {
-        module_name: module_name.to_owned(),
-        service_name: service_name.to_owned(),
-        grpc_service: grpc_service.to_owned(),
-        method_name: method_name.to_owned(),
+        module_name,
+        service_name,
+        grpc_service,
+        method_name,
     })
 }
 
 fn method_descriptor(
     pool: &DescriptorPool,
-    method: &GrpcMethod,
+    method: GrpcMethod,
 ) -> Option<prost_reflect::MethodDescriptor> {
-    pool.get_service_by_name(&method.service_name)?
+    pool.get_service_by_name(method.service_name)?
         .methods()
         .find(|candidate| candidate.name() == method.method_name)
 }
@@ -122,7 +123,7 @@ impl Authorizer {
         if let Some(map) = context_json.as_object_mut() {
             map.insert(
                 "service".to_owned(),
-                Value::String(method.grpc_service.clone()),
+                Value::String(method.grpc_service.to_owned()),
             );
         }
 
@@ -133,11 +134,11 @@ impl Authorizer {
             EntityUid::from_type_name_and_id(self.type_source.clone(), EntityId::new(source));
         let resource = EntityUid::from_type_name_and_id(
             self.type_module.clone(),
-            EntityId::new(&method.module_name),
+            EntityId::new(method.module_name),
         );
         let action = EntityUid::from_type_name_and_id(
             self.type_action.clone(),
-            EntityId::new(&method.method_name),
+            EntityId::new(method.method_name),
         );
         let request = CedarRequest::new(principal, action, resource, context, None)
             .map_err(|err| Status::internal(format!("failed to build Cedar request: {err}")))?;
@@ -189,7 +190,7 @@ impl Authorizer {
 
     fn request_context(&self, full_method: &str, body_bytes: &[u8]) -> Result<Value, Status> {
         let method_path = parse_grpc_method(full_method)?;
-        let Some(method) = method_descriptor(&self.pool, &method_path) else {
+        let Some(method) = method_descriptor(&self.pool, method_path) else {
             return Ok(serde_json::json!({}));
         };
         if method_is_streaming(&method) {
@@ -236,21 +237,21 @@ impl RequestInterceptor for Authorizer {
             .ok_or_else(|| Status::permission_denied("unable to determine source principal"))?;
 
         let (parts, body) = req.into_parts();
-        let path = parts.uri.path().to_owned();
-        let method_path = parse_grpc_method(&path)?;
+        let path = parts.uri.path();
+        let method_path = parse_grpc_method(path)?;
 
         if method_path.module_name == "grpc" {
-            self.authorize(&source, &path, serde_json::json!({}))?;
+            self.authorize(&source, path, serde_json::json!({}))?;
             return Ok(HttpRequest::from_parts(parts, body));
         }
 
-        let Some(method) = method_descriptor(&self.pool, &method_path) else {
-            self.authorize(&source, &path, serde_json::json!({}))?;
+        let Some(method) = method_descriptor(&self.pool, method_path) else {
+            self.authorize(&source, path, serde_json::json!({}))?;
             return Ok(HttpRequest::from_parts(parts, body));
         };
 
         if method_is_streaming(&method) {
-            self.authorize(&source, &path, serde_json::json!({}))?;
+            self.authorize(&source, path, serde_json::json!({}))?;
             return Ok(HttpRequest::from_parts(parts, body));
         }
 
@@ -259,8 +260,8 @@ impl RequestInterceptor for Authorizer {
             .await
             .map_err(|err| Status::internal(format!("failed to buffer request body: {err}")))?
             .to_bytes();
-        let context = self.request_context(&path, &body_bytes)?;
-        self.authorize(&source, &path, context)?;
+        let context = self.request_context(path, &body_bytes)?;
+        self.authorize(&source, path, context)?;
         Ok(HttpRequest::from_parts(
             parts,
             Body::new(Full::new(body_bytes)),
