@@ -6,6 +6,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::sync::{Arc, RwLock};
 
+use anyhow::{Context, ensure};
 use cedar_policy::{
     Authorizer as CedarAuthorizer, Context as CedarContext, Decision, Entities, EntityId,
     EntityTypeName, EntityUid, PolicySet, Request as CedarRequest,
@@ -41,6 +42,44 @@ struct GrpcMethod<'a> {
     service_name: &'a str,
     grpc_service: &'a str,
     method_name: &'a str,
+}
+
+struct GrpcFrame<'a> {
+    data: std::borrow::Cow<'a, [u8]>,
+}
+
+impl<'a> TryFrom<&'a [u8]> for GrpcFrame<'a> {
+    type Error = anyhow::Error;
+
+    fn try_from(data: &'a [u8]) -> Result<Self, Self::Error> {
+        let (compressed, data) = data
+            .split_at_checked(core::mem::size_of::<u8>())
+            .context("data too short")?;
+        ensure!(compressed[0] == 0, "compressed gRPC unsupported");
+        let (len, data) = data
+            .split_at_checked(core::mem::size_of::<u32>())
+            .context("data too short")?;
+        let len = u32::from_be_bytes(len.try_into().unwrap());
+        ensure!(data.len() == len as usize, "data length mismatch");
+        Ok(Self { data: data.into() })
+    }
+}
+
+#[cfg(test)]
+impl<'a> GrpcFrame<'a> {
+    pub fn new(data: impl Into<std::borrow::Cow<'a, [u8]>>) -> Self {
+        Self { data: data.into() }
+    }
+
+    pub fn bytes(&self) -> impl Iterator<Item = u8> {
+        std::iter::once(0u8)
+            .chain(u32::to_be_bytes(self.data.len() as u32))
+            .chain(self.data.iter().copied())
+    }
+
+    pub fn to_vec(&self) -> Vec<u8> {
+        self.bytes().collect()
+    }
 }
 
 fn parse_grpc_method(full_method: &str) -> Result<GrpcMethod<'_>, Status> {
@@ -199,8 +238,9 @@ impl Authorizer {
 
         let request = DynamicMessage::decode(
             method.input(),
-            decode_grpc_body(body_bytes)
-                .ok_or_else(|| Status::internal("failed to decode gRPC frame"))?,
+            &*GrpcFrame::try_from(body_bytes)
+                .map_err(|_| Status::internal("failed to decode gRPC frame"))?
+                .data,
         )
         .map_err(|err| Status::internal(format!("failed to decode request body: {err}")))?;
         let mut serialized = Vec::new();
@@ -219,16 +259,6 @@ impl Authorizer {
             Status::internal(format!("failed to map request to Cedar context: {err}"))
         })
     }
-}
-
-fn decode_grpc_body(body: &[u8]) -> Option<&[u8]> {
-    if body.len() >= 5 && body[0] <= 1 {
-        let frame_len = u32::from_be_bytes(body[1..5].try_into().unwrap()) as usize;
-        if frame_len == body.len() - 5 {
-            return Some(&body[5..]);
-        }
-    }
-    None
 }
 
 #[tonic::async_trait]
@@ -286,16 +316,7 @@ mod tests {
     }
 
     fn frame(message: &impl Message) -> Vec<u8> {
-        let payload = message.encode_to_vec();
-        let mut framed = Vec::with_capacity(5 + payload.len());
-        framed.push(0);
-        framed.extend_from_slice(
-            &u32::try_from(payload.len())
-                .expect("frame length")
-                .to_be_bytes(),
-        );
-        framed.extend_from_slice(&payload);
-        framed
+        GrpcFrame::new(message.encode_to_vec()).to_vec()
     }
 
     #[test]
