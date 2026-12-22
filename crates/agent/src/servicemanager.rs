@@ -42,26 +42,26 @@ pub struct RunningUnit {
 
 #[tonic::async_trait]
 pub trait SystemdBackend: Send + Sync {
-    async fn get_unit_snapshot(&self, name: &str) -> Result<Snapshot>;
-    async fn get_unit_main_pid(&self, name: &str) -> Result<u32>;
+    async fn get_unit_snapshot(&self, name: String) -> Result<Snapshot>;
+    async fn get_unit_main_pid(&self, name: String) -> Result<u32>;
     async fn list_units_by_patterns(
         &self,
-        states: &[String],
-        patterns: &[String],
+        states: Vec<String>,
+        patterns: Vec<String>,
     ) -> Result<Vec<RunningUnit>>;
-    async fn list_units_by_names(&self, names: &[String]) -> Result<Vec<Snapshot>>;
+    async fn list_units_by_names(&self, names: Vec<String>) -> Result<Vec<Snapshot>>;
     async fn start_transient_unit(
         &self,
-        name: &str,
-        command: &[String],
-        unit_type: &str,
-        environment: &[String],
+        name: String,
+        command: Vec<String>,
+        unit_type: String,
+        environment: Vec<String>,
     ) -> Result<()>;
-    async fn restart_unit(&self, name: &str) -> Result<()>;
-    async fn stop_unit(&self, name: &str) -> Result<()>;
-    async fn kill_unit(&self, name: &str, who: &str, signal: i32) -> Result<()>;
-    async fn freeze_unit(&self, name: &str) -> Result<()>;
-    async fn thaw_unit(&self, name: &str) -> Result<()>;
+    async fn restart_unit(&self, name: String) -> Result<()>;
+    async fn stop_unit(&self, name: String) -> Result<()>;
+    async fn kill_unit(&self, name: String, who: String, signal: i32) -> Result<()>;
+    async fn freeze_unit(&self, name: String) -> Result<()>;
+    async fn thaw_unit(&self, name: String) -> Result<()>;
 }
 
 #[derive(Clone)]
@@ -110,49 +110,51 @@ where
         }
     }
 
-    async fn restart_then_snapshot(&self, name: &str) -> Result<Snapshot> {
-        self.ensure_whitelisted(name)?;
-        self.backend.restart_unit(name).await?;
+    async fn restart_then_snapshot(&self, name: String) -> Result<Snapshot> {
+        self.ensure_whitelisted(&name)?;
+        self.backend.restart_unit(name.clone()).await?;
         self.backend.get_unit_snapshot(name).await
     }
 
-    async fn stop_then_snapshot(&self, name: &str) -> Result<Snapshot> {
-        self.ensure_whitelisted(name)?;
-        self.backend.stop_unit(name).await?;
+    async fn stop_then_snapshot(&self, name: String) -> Result<Snapshot> {
+        self.ensure_whitelisted(&name)?;
+        self.backend.stop_unit(name.clone()).await?;
         self.wait_for_exitted_snapshot(name).await
     }
 
-    async fn freeze_then_snapshot(&self, name: &str) -> Result<Snapshot> {
-        self.ensure_whitelisted(name)?;
-        self.backend.freeze_unit(name).await?;
+    async fn freeze_then_snapshot(&self, name: String) -> Result<Snapshot> {
+        self.ensure_whitelisted(&name)?;
+        self.backend.freeze_unit(name.clone()).await?;
         self.backend.get_unit_snapshot(name).await
     }
 
-    async fn thaw_then_snapshot(&self, name: &str) -> Result<Snapshot> {
-        self.ensure_whitelisted(name)?;
-        self.backend.thaw_unit(name).await?;
+    async fn thaw_then_snapshot(&self, name: String) -> Result<Snapshot> {
+        self.ensure_whitelisted(&name)?;
+        self.backend.thaw_unit(name.clone()).await?;
         self.backend.get_unit_snapshot(name).await
     }
 
-    async fn kill_then_snapshot(&self, name: &str) -> Result<Snapshot> {
-        self.ensure_whitelisted(name)?;
-        self.backend.kill_unit(name, "all", 9).await?;
+    async fn kill_then_snapshot(&self, name: String) -> Result<Snapshot> {
+        self.ensure_whitelisted(&name)?;
+        self.backend
+            .kill_unit(name.clone(), "all".to_owned(), 9)
+            .await?;
         self.wait_for_exitted_snapshot(name).await
     }
 
-    async fn wait_for_exitted_snapshot(&self, name: &str) -> Result<Snapshot> {
+    async fn wait_for_exitted_snapshot(&self, name: String) -> Result<Snapshot> {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut last_snapshot;
 
         loop {
-            match self.backend.get_unit_snapshot(name).await {
+            match self.backend.get_unit_snapshot(name.clone()).await {
                 Ok(snapshot) => {
                     if snapshot.active_state == "inactive" && snapshot.sub_state == "dead" {
                         return Ok(snapshot);
                     }
                     last_snapshot = snapshot;
                 }
-                Err(_) => return Ok(synthetic_dead_snapshot(name)),
+                Err(_) => return Ok(synthetic_dead_snapshot(&name)),
             }
 
             if Instant::now() >= deadline {
@@ -163,51 +165,51 @@ where
         }
     }
 
-    pub async fn get_unit_status(&self, name: &str) -> Result<Snapshot> {
-        self.ensure_whitelisted(name)?;
+    pub async fn get_unit_status(&self, name: String) -> Result<Snapshot> {
+        self.ensure_whitelisted(&name)?;
         self.backend.get_unit_snapshot(name).await
     }
 
-    pub async fn start_unit(&self, name: &str) -> Result<Snapshot> {
+    pub async fn start_unit(&self, name: String) -> Result<Snapshot> {
         self.restart_then_snapshot(name).await
     }
 
-    pub async fn stop_unit(&self, name: &str) -> Result<Snapshot> {
+    pub async fn stop_unit(&self, name: String) -> Result<Snapshot> {
         self.stop_then_snapshot(name).await
     }
 
-    pub async fn kill_unit(&self, name: &str) -> Result<Snapshot> {
+    pub async fn kill_unit(&self, name: String) -> Result<Snapshot> {
         self.kill_then_snapshot(name).await
     }
 
-    pub async fn freeze_unit(&self, name: &str) -> Result<Snapshot> {
+    pub async fn freeze_unit(&self, name: String) -> Result<Snapshot> {
         self.freeze_then_snapshot(name).await
     }
 
-    pub async fn thaw_unit(&self, name: &str) -> Result<Snapshot> {
+    pub async fn thaw_unit(&self, name: String) -> Result<Snapshot> {
         self.thaw_then_snapshot(name).await
     }
 
     pub async fn monitor_unit(
         &self,
-        name: &str,
+        name: String,
     ) -> Result<
         tokio_stream::wrappers::ReceiverStream<Result<pb::systemd::UnitResourceResponse, Status>>,
     > {
-        self.ensure_whitelisted(name)?;
+        self.ensure_whitelisted(&name)?;
 
-        let snapshot = self.backend.get_unit_snapshot(name).await?;
+        let snapshot = self.backend.get_unit_snapshot(name.clone()).await?;
         if snapshot.active_state != "active" {
             bail!("unit {} is {}", snapshot.name, snapshot.active_state);
         }
 
-        let pid = self.backend.get_unit_main_pid(name).await?;
+        let pid = self.backend.get_unit_main_pid(name.clone()).await?;
         if pid == 0 {
             bail!("failed to unwrap integer value from dbus.Variant")
         }
 
         let (tx, rx) = mpsc::channel(8);
-        let unit_name = name.to_owned();
+        let unit_name = name;
 
         tokio::spawn(async move {
             let started = Instant::now();
@@ -226,7 +228,7 @@ where
 
     pub async fn start_application(
         &self,
-        service_name: &str,
+        service_name: String,
         service_args: Vec<String>,
     ) -> Result<Snapshot> {
         let plan = self.resolve_application_request(service_name, service_args)?;
@@ -237,28 +239,28 @@ where
 
         self.backend
             .start_transient_unit(
-                &plan.service_name,
-                &plan.command,
-                "exec",
-                &std::env::vars()
+                plan.service_name.clone(),
+                plan.command,
+                "exec".to_owned(),
+                std::env::vars()
                     .map(|(key, value)| format!("{key}={value}"))
                     .collect::<Vec<_>>(),
             )
             .await?;
 
-        self.watch_application(&plan.service_name, merge_candidate)
+        self.watch_application(plan.service_name, merge_candidate)
             .await
     }
 
     pub fn resolve_application_request(
         &self,
-        service_name: &str,
+        service_name: String,
         service_args: Vec<String>,
     ) -> Result<ApplicationStartPlan> {
         let app_name = service_name
             .split_once('@')
             .map(|(name, _)| name)
-            .unwrap_or(service_name);
+            .unwrap_or(&service_name);
 
         let app = self
             .applications
@@ -266,7 +268,7 @@ where
             .find(|candidate| candidate.name == app_name)
             .ok_or_else(|| anyhow::anyhow!("application not found in manifest"))?;
 
-        validate_service_name(service_name)?;
+        validate_service_name(&service_name)?;
 
         if let Some(arg) = service_args
             .iter()
@@ -283,8 +285,8 @@ where
             .collect();
 
         Ok(ApplicationStartPlan {
-            service_name: service_name.to_owned(),
             app_name: app_name.to_owned(),
+            service_name,
             command,
         })
     }
@@ -297,7 +299,7 @@ where
         let patterns = vec!["*@*.service".to_owned()];
         let running_units = self
             .backend
-            .list_units_by_patterns(&states, &patterns)
+            .list_units_by_patterns(states, patterns)
             .await?;
 
         let idx = if plan
@@ -318,7 +320,7 @@ where
 
     async fn watch_application(
         &self,
-        service_name: &str,
+        service_name: String,
         merge_candidate: Option<RunningUnit>,
     ) -> Result<Snapshot> {
         let deadline = if merge_candidate.is_some() {
@@ -327,7 +329,7 @@ where
             Instant::now()
         };
         let synthetic_dead = Snapshot {
-            name: service_name.to_owned(),
+            name: service_name.clone(),
             description: format!("Exited application: {service_name}"),
             load_state: String::new(),
             active_state: "inactive".to_owned(),
@@ -339,7 +341,7 @@ where
         loop {
             let units = self
                 .backend
-                .list_units_by_names(&[service_name.to_owned()])
+                .list_units_by_names(vec![service_name.clone()])
                 .await?;
             let Some(status) = units.into_iter().next() else {
                 return Ok(merge_candidate
@@ -439,12 +441,12 @@ fn validate_job_result(unit_name: &str, result: Option<&str>) -> Result<()> {
     }
 }
 
-fn build_exec_start_value(command: &[String]) -> Result<zbus::zvariant::OwnedValue> {
+fn build_exec_start_value(command: Vec<String>) -> Result<zbus::zvariant::OwnedValue> {
     let Some(program) = command.first() else {
         bail!("incorrect application string format")
     };
 
-    let exec = vec![(program.clone(), command.to_vec(), false)];
+    let exec = vec![(program.clone(), command, false)];
 
     Ok(zbus::zvariant::OwnedValue::try_from(
         zbus::zvariant::Value::new(exec),
@@ -767,12 +769,12 @@ impl ZbusBackend {
         Ok(zbus_systemd::systemd1::ManagerProxy::new(&self.conn).await?)
     }
 
-    async fn unit(&self, name: &str) -> Result<zbus_systemd::systemd1::UnitProxy<'_>> {
-        let path = self.manager().await?.load_unit(name.to_owned()).await?;
+    async fn unit(&self, name: String) -> Result<zbus_systemd::systemd1::UnitProxy<'_>> {
+        let path = self.manager().await?.load_unit(name).await?;
         Ok(zbus_systemd::systemd1::UnitProxy::new(&self.conn, path).await?)
     }
 
-    async fn snapshot_from_unit(&self, name: &str) -> Result<Snapshot> {
+    async fn snapshot_from_unit(&self, name: String) -> Result<Snapshot> {
         let unit = self.unit(name).await?;
         Ok(Snapshot {
             name: unit.id().await?,
@@ -845,11 +847,11 @@ impl ZbusBackend {
 
 #[tonic::async_trait]
 impl SystemdBackend for ZbusBackend {
-    async fn get_unit_snapshot(&self, name: &str) -> Result<Snapshot> {
+    async fn get_unit_snapshot(&self, name: String) -> Result<Snapshot> {
         self.snapshot_from_unit(name).await
     }
 
-    async fn get_unit_main_pid(&self, name: &str) -> Result<u32> {
+    async fn get_unit_main_pid(&self, name: String) -> Result<u32> {
         let unit = self.unit(name).await?;
         let service =
             zbus_systemd::systemd1::ServiceProxy::new(&self.conn, unit.inner().path().to_owned())
@@ -859,12 +861,12 @@ impl SystemdBackend for ZbusBackend {
 
     async fn list_units_by_patterns(
         &self,
-        states: &[String],
-        patterns: &[String],
+        states: Vec<String>,
+        patterns: Vec<String>,
     ) -> Result<Vec<RunningUnit>> {
         let entries = zbus_systemd::systemd1::ManagerProxy::new(&self.conn)
             .await?
-            .list_units_by_patterns(states.to_vec(), patterns.to_vec())
+            .list_units_by_patterns(states, patterns)
             .await?;
 
         let mut running_units = Vec::with_capacity(entries.len());
@@ -874,7 +876,7 @@ impl SystemdBackend for ZbusBackend {
         Ok(running_units)
     }
 
-    async fn list_units_by_names(&self, names: &[String]) -> Result<Vec<Snapshot>> {
+    async fn list_units_by_names(&self, names: Vec<String>) -> Result<Vec<Snapshot>> {
         let mut snapshots = Vec::with_capacity(names.len());
         for name in names {
             snapshots.push(self.snapshot_from_unit(name).await?);
@@ -884,10 +886,10 @@ impl SystemdBackend for ZbusBackend {
 
     async fn start_transient_unit(
         &self,
-        name: &str,
-        command: &[String],
-        unit_type: &str,
-        environment: &[String],
+        name: String,
+        command: Vec<String>,
+        unit_type: String,
+        environment: Vec<String>,
     ) -> Result<()> {
         let properties = vec![
             ("ExecStart".to_owned(), build_exec_start_value(command)?),
@@ -897,80 +899,69 @@ impl SystemdBackend for ZbusBackend {
             ),
             (
                 "Environment".to_owned(),
-                zbus::zvariant::OwnedValue::try_from(zbus::zvariant::Value::new(
-                    environment.to_vec(),
-                ))?,
+                zbus::zvariant::OwnedValue::try_from(zbus::zvariant::Value::new(environment))?,
             ),
         ];
 
         let manager = zbus_systemd::systemd1::ManagerProxy::new(&self.conn).await?;
         let mut jobs = manager.receive_job_removed().await?;
         let job = manager
-            .start_transient_unit(
-                name.to_owned(),
-                "replace".to_owned(),
-                properties,
-                Vec::new(),
-            )
+            .start_transient_unit(name.clone(), "replace".to_owned(), properties, Vec::new())
             .await?;
 
         while let Some(signal) = jobs.next().await {
             let args = signal.args()?;
             if args.job() == &job {
-                return validate_job_result(name, Some(args.result()));
+                return validate_job_result(&name, Some(args.result()));
             }
         }
-        validate_job_result(name, None)
+        validate_job_result(&name, None)
     }
 
-    async fn restart_unit(&self, name: &str) -> Result<()> {
+    async fn restart_unit(&self, name: String) -> Result<()> {
         let manager = self.manager().await?;
         let mut jobs = manager.receive_job_removed().await?;
         let job = manager
-            .restart_unit(name.to_owned(), "replace".to_owned())
+            .restart_unit(name.clone(), "replace".to_owned())
             .await?;
 
         while let Some(signal) = jobs.next().await {
             let args = signal.args()?;
             if args.job() == &job {
-                return validate_job_result(name, Some(args.result()));
+                return validate_job_result(&name, Some(args.result()));
             }
         }
-        validate_job_result(name, None)
+        validate_job_result(&name, None)
     }
 
-    async fn stop_unit(&self, name: &str) -> Result<()> {
+    async fn stop_unit(&self, name: String) -> Result<()> {
         let manager = self.manager().await?;
         let mut jobs = manager.receive_job_removed().await?;
         let job = manager
-            .stop_unit(name.to_owned(), "replace".to_owned())
+            .stop_unit(name.clone(), "replace".to_owned())
             .await?;
 
         while let Some(signal) = jobs.next().await {
             let args = signal.args()?;
             if args.job() == &job {
-                return validate_job_result(name, Some(args.result()));
+                return validate_job_result(&name, Some(args.result()));
             }
         }
-        validate_job_result(name, None)
+        validate_job_result(&name, None)
     }
 
-    async fn kill_unit(&self, name: &str, who: &str, signal: i32) -> Result<()> {
-        let _ = self
-            .manager()
-            .await?
-            .kill_unit(name.to_owned(), who.to_owned(), signal)
-            .await?;
+    async fn kill_unit(&self, name: String, who: String, signal: i32) -> Result<()> {
+        let _ = self.manager().await?.kill_unit(name, who, signal).await?;
         Ok(())
     }
 
-    async fn freeze_unit(&self, name: &str) -> Result<()> {
+    async fn freeze_unit(&self, name: String) -> Result<()> {
         let unit = self.unit(name).await?;
         unit.freeze().await?;
         Ok(())
     }
 
-    async fn thaw_unit(&self, name: &str) -> Result<()> {
+    async fn thaw_unit(&self, name: String) -> Result<()> {
         let unit = self.unit(name).await?;
         unit.thaw().await?;
         Ok(())
@@ -1002,7 +993,7 @@ where
         request: Request<pb::systemd::UnitRequest>,
     ) -> Result<Response<pb::systemd::UnitResponse>, Status> {
         let unit = request.into_inner().unit_name;
-        let snapshot = self.manager.get_unit_status(&unit).await.map_err(map_err)?;
+        let snapshot = self.manager.get_unit_status(unit).await.map_err(map_err)?;
         Ok(Response::new(to_unit_response(snapshot)))
     }
 
@@ -1011,7 +1002,7 @@ where
         request: Request<pb::systemd::UnitRequest>,
     ) -> Result<Response<pb::systemd::UnitResponse>, Status> {
         let unit = request.into_inner().unit_name;
-        let snapshot = self.manager.start_unit(&unit).await.map_err(map_err)?;
+        let snapshot = self.manager.start_unit(unit).await.map_err(map_err)?;
         Ok(Response::new(to_unit_response(snapshot)))
     }
 
@@ -1020,7 +1011,7 @@ where
         request: Request<pb::systemd::UnitRequest>,
     ) -> Result<Response<pb::systemd::UnitResponse>, Status> {
         let unit = request.into_inner().unit_name;
-        let snapshot = self.manager.stop_unit(&unit).await.map_err(map_err)?;
+        let snapshot = self.manager.stop_unit(unit).await.map_err(map_err)?;
         Ok(Response::new(to_unit_response(snapshot)))
     }
 
@@ -1029,7 +1020,7 @@ where
         request: Request<pb::systemd::UnitRequest>,
     ) -> Result<Response<pb::systemd::UnitResponse>, Status> {
         let unit = request.into_inner().unit_name;
-        let snapshot = self.manager.kill_unit(&unit).await.map_err(map_err)?;
+        let snapshot = self.manager.kill_unit(unit).await.map_err(map_err)?;
         Ok(Response::new(to_unit_response(snapshot)))
     }
 
@@ -1038,7 +1029,7 @@ where
         request: Request<pb::systemd::UnitRequest>,
     ) -> Result<Response<pb::systemd::UnitResponse>, Status> {
         let unit = request.into_inner().unit_name;
-        let snapshot = self.manager.freeze_unit(&unit).await.map_err(map_err)?;
+        let snapshot = self.manager.freeze_unit(unit).await.map_err(map_err)?;
         Ok(Response::new(to_unit_response(snapshot)))
     }
 
@@ -1047,7 +1038,7 @@ where
         request: Request<pb::systemd::UnitRequest>,
     ) -> Result<Response<pb::systemd::UnitResponse>, Status> {
         let unit = request.into_inner().unit_name;
-        let snapshot = self.manager.thaw_unit(&unit).await.map_err(map_err)?;
+        let snapshot = self.manager.thaw_unit(unit).await.map_err(map_err)?;
         Ok(Response::new(to_unit_response(snapshot)))
     }
 
@@ -1059,7 +1050,7 @@ where
         request: Request<pb::systemd::UnitResourceRequest>,
     ) -> Result<Response<Self::MonitorUnitStream>, Status> {
         let unit = request.into_inner().unit_name;
-        let stream = self.manager.monitor_unit(&unit).await.map_err(map_err)?;
+        let stream = self.manager.monitor_unit(unit).await.map_err(map_err)?;
         Ok(Response::new(stream))
     }
 
@@ -1070,7 +1061,7 @@ where
         let req = request.into_inner();
         let snapshot = self
             .manager
-            .start_application(&req.unit_name, req.args)
+            .start_application(req.unit_name, req.args)
             .await
             .map_err(map_err)?;
         Ok(Response::new(to_unit_response(snapshot)))

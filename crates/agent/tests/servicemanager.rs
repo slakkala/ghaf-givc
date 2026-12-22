@@ -44,11 +44,11 @@ struct FakeBackend {
 
 #[tonic::async_trait]
 impl SystemdBackend for FakeBackend {
-    async fn get_unit_snapshot(&self, name: &str) -> anyhow::Result<Snapshot> {
+    async fn get_unit_snapshot(&self, name: String) -> anyhow::Result<Snapshot> {
         self.calls
             .lock()
             .unwrap()
-            .push(BackendCall::GetUnitSnapshot(name.to_owned()));
+            .push(BackendCall::GetUnitSnapshot(name.clone()));
         if let Some(error) = self.snapshot_error.lock().unwrap().clone() {
             anyhow::bail!(error);
         }
@@ -59,10 +59,10 @@ impl SystemdBackend for FakeBackend {
             .snapshots
             .lock()
             .unwrap()
-            .get(name)
+            .get(&name)
             .cloned()
             .unwrap_or_else(|| Snapshot {
-                name: name.to_owned(),
+                name,
                 description: "demo".to_owned(),
                 load_state: "loaded".to_owned(),
                 active_state: "active".to_owned(),
@@ -72,35 +72,32 @@ impl SystemdBackend for FakeBackend {
             }))
     }
 
-    async fn get_unit_main_pid(&self, name: &str) -> anyhow::Result<u32> {
+    async fn get_unit_main_pid(&self, name: String) -> anyhow::Result<u32> {
         self.calls
             .lock()
             .unwrap()
-            .push(BackendCall::GetUnitMainPid(name.to_owned()));
+            .push(BackendCall::GetUnitMainPid(name));
         Ok(std::process::id())
     }
 
     async fn list_units_by_patterns(
         &self,
-        states: &[String],
-        patterns: &[String],
+        states: Vec<String>,
+        patterns: Vec<String>,
     ) -> anyhow::Result<Vec<RunningUnit>> {
         self.calls
             .lock()
             .unwrap()
-            .push(BackendCall::ListUnitsByPatterns {
-                states: states.to_vec(),
-                patterns: patterns.to_vec(),
-            });
+            .push(BackendCall::ListUnitsByPatterns { states, patterns });
         Ok(self.running_units.lock().unwrap().clone())
     }
 
-    async fn list_units_by_names(&self, names: &[String]) -> anyhow::Result<Vec<Snapshot>> {
+    async fn list_units_by_names(&self, names: Vec<String>) -> anyhow::Result<Vec<Snapshot>> {
         self.calls
             .lock()
             .unwrap()
             .push(BackendCall::ListUnitsByNames {
-                names: names.to_vec(),
+                names: names.clone(),
             });
 
         let snapshots = self.snapshots.lock().unwrap();
@@ -112,19 +109,19 @@ impl SystemdBackend for FakeBackend {
 
     async fn start_transient_unit(
         &self,
-        name: &str,
-        command: &[String],
-        unit_type: &str,
-        environment: &[String],
+        name: String,
+        command: Vec<String>,
+        unit_type: String,
+        environment: Vec<String>,
     ) -> anyhow::Result<()> {
         self.calls
             .lock()
             .unwrap()
             .push(BackendCall::StartTransientUnit {
-                name: name.to_owned(),
-                command: command.to_vec(),
-                unit_type: unit_type.to_owned(),
-                environment: environment.to_vec(),
+                name,
+                command,
+                unit_type,
+                environment,
             });
         if let Some(error) = self.start_error.lock().unwrap().clone() {
             anyhow::bail!(error);
@@ -132,44 +129,37 @@ impl SystemdBackend for FakeBackend {
         Ok(())
     }
 
-    async fn restart_unit(&self, name: &str) -> anyhow::Result<()> {
+    async fn restart_unit(&self, name: String) -> anyhow::Result<()> {
         self.calls
             .lock()
             .unwrap()
-            .push(BackendCall::RestartUnit(name.to_owned()));
+            .push(BackendCall::RestartUnit(name));
         Ok(())
     }
 
-    async fn stop_unit(&self, name: &str) -> anyhow::Result<()> {
+    async fn stop_unit(&self, name: String) -> anyhow::Result<()> {
+        self.calls.lock().unwrap().push(BackendCall::StopUnit(name));
+        Ok(())
+    }
+
+    async fn kill_unit(&self, name: String, who: String, signal: i32) -> anyhow::Result<()> {
         self.calls
             .lock()
             .unwrap()
-            .push(BackendCall::StopUnit(name.to_owned()));
+            .push(BackendCall::KillUnit { name, who, signal });
         Ok(())
     }
 
-    async fn kill_unit(&self, name: &str, who: &str, signal: i32) -> anyhow::Result<()> {
-        self.calls.lock().unwrap().push(BackendCall::KillUnit {
-            name: name.to_owned(),
-            who: who.to_owned(),
-            signal,
-        });
-        Ok(())
-    }
-
-    async fn freeze_unit(&self, name: &str) -> anyhow::Result<()> {
+    async fn freeze_unit(&self, name: String) -> anyhow::Result<()> {
         self.calls
             .lock()
             .unwrap()
-            .push(BackendCall::FreezeUnit(name.to_owned()));
+            .push(BackendCall::FreezeUnit(name));
         Ok(())
     }
 
-    async fn thaw_unit(&self, name: &str) -> anyhow::Result<()> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(BackendCall::ThawUnit(name.to_owned()));
+    async fn thaw_unit(&self, name: String) -> anyhow::Result<()> {
+        self.calls.lock().unwrap().push(BackendCall::ThawUnit(name));
         Ok(())
     }
 }
@@ -220,7 +210,7 @@ async fn start_unit_restarts_whitelisted_unit() {
     let backend = FakeBackend::default();
     let manager = ServiceManager::new(vec!["foo.service".to_owned()], vec![], backend.clone());
 
-    let snapshot = manager.start_unit("foo.service").await.unwrap();
+    let snapshot = manager.start_unit("foo.service".to_owned()).await.unwrap();
 
     assert_eq!(snapshot.name, "foo.service");
     assert_eq!(
@@ -258,7 +248,7 @@ async fn stop_unit_waits_for_exit_snapshot() {
 
     let manager = ServiceManager::new(vec!["foo.service".to_owned()], vec![], backend.clone());
 
-    let snapshot = manager.stop_unit("foo.service").await.unwrap();
+    let snapshot = manager.stop_unit("foo.service".to_owned()).await.unwrap();
 
     assert_eq!(snapshot.active_state, "inactive");
     assert_eq!(snapshot.sub_state, "dead");
@@ -278,7 +268,7 @@ async fn stop_unit_returns_dead_snapshot_when_unit_disappears() {
     *backend.snapshot_error.lock().unwrap() = Some("unit not found".to_owned());
     let manager = ServiceManager::new(vec!["foo.service".to_owned()], vec![], backend.clone());
 
-    let snapshot = manager.stop_unit("foo.service").await.unwrap();
+    let snapshot = manager.stop_unit("foo.service".to_owned()).await.unwrap();
 
     assert_eq!(snapshot.name, "foo.service");
     assert_eq!(snapshot.active_state, "inactive");
@@ -308,7 +298,7 @@ fn resolve_application_request_appends_args() {
 
     let plan = manager
         .resolve_application_request(
-            "test-app@1.service",
+            "test-app@1.service".to_owned(),
             vec!["https://example.com".to_owned(), "--incognito".to_owned()],
         )
         .unwrap();
@@ -331,7 +321,7 @@ fn resolve_application_request_rejects_unknown_app() {
     let manager = ServiceManager::new(vec![], vec![], backend);
 
     let err = manager
-        .resolve_application_request("missing@1.service", vec![])
+        .resolve_application_request("missing@1.service".to_owned(), vec![])
         .unwrap_err();
 
     assert!(err.to_string().contains("application not found"));
@@ -367,7 +357,9 @@ fn application_service_names_match_go_validation_table() {
             FakeBackend::default(),
         );
         assert!(
-            manager.resolve_application_request(name, vec![]).is_ok(),
+            manager
+                .resolve_application_request(name.to_owned(), vec![])
+                .is_ok(),
             "{name}"
         );
     }
@@ -383,7 +375,7 @@ fn application_service_names_match_go_validation_table() {
             FakeBackend::default(),
         );
         let error = manager
-            .resolve_application_request(name, vec![])
+            .resolve_application_request(name.to_owned(), vec![])
             .expect_err("invalid service name must be rejected");
         assert!(error.to_string().contains("application name"), "{name}");
     }
@@ -404,7 +396,10 @@ fn application_flags_match_go_validation_behavior() {
     for argument in ["-incognito", "--incognito", "-a_b-9"] {
         assert!(
             manager
-                .resolve_application_request("test-app@1.service", vec![argument.to_owned()])
+                .resolve_application_request(
+                    "test-app@1.service".to_owned(),
+                    vec![argument.to_owned()]
+                )
                 .is_ok(),
             "{argument}"
         );
@@ -412,7 +407,10 @@ fn application_flags_match_go_validation_behavior() {
     for argument in ["", "incognito", "--incognito;echo bad", "--ü"] {
         assert!(
             manager
-                .resolve_application_request("test-app@1.service", vec![argument.to_owned()])
+                .resolve_application_request(
+                    "test-app@1.service".to_owned(),
+                    vec![argument.to_owned()]
+                )
                 .is_err(),
             "{argument}"
         );
@@ -460,7 +458,7 @@ fn application_urls_match_go_validation_table() {
     for url in valid {
         assert!(
             manager
-                .resolve_application_request("test-app@1.service", vec![url.to_owned()])
+                .resolve_application_request("test-app@1.service".to_owned(), vec![url.to_owned()])
                 .is_ok(),
             "{url}"
         );
@@ -468,7 +466,7 @@ fn application_urls_match_go_validation_table() {
     for url in invalid {
         assert!(
             manager
-                .resolve_application_request("test-app@1.service", vec![url.to_owned()])
+                .resolve_application_request("test-app@1.service".to_owned(), vec![url.to_owned()])
                 .is_err(),
             "{url}"
         );
@@ -512,7 +510,10 @@ fn file_paths_match_go_allowlist_and_reject_sibling_directory_escape() {
         );
         assert!(
             manager
-                .resolve_application_request("test-app@1.service", vec![allowed_file.clone()])
+                .resolve_application_request(
+                    "test-app@1.service".to_owned(),
+                    vec![allowed_file.clone()]
+                )
                 .is_err()
         );
     }
@@ -531,7 +532,7 @@ fn file_paths_match_go_allowlist_and_reject_sibling_directory_escape() {
         assert!(
             manager
                 .resolve_application_request(
-                    "test-app@1.service",
+                    "test-app@1.service".to_owned(),
                     vec![path.to_string_lossy().into_owned()],
                 )
                 .is_ok(),
@@ -553,7 +554,7 @@ fn file_paths_match_go_allowlist_and_reject_sibling_directory_escape() {
     ] {
         assert!(
             manager
-                .resolve_application_request("test-app@1.service", vec![path.clone()])
+                .resolve_application_request("test-app@1.service".to_owned(), vec![path.clone()])
                 .is_err(),
             "{path}"
         );
@@ -580,12 +581,15 @@ fn resolve_application_request_validates_file_args() {
     std::fs::write(&ok_path, b"ok").unwrap();
 
     let ok = manager
-        .resolve_application_request("test-app@1.service", vec![ok_path.clone()])
+        .resolve_application_request("test-app@1.service".to_owned(), vec![ok_path.clone()])
         .unwrap();
     assert_eq!(ok.command, vec!["cat", ok_path.as_str()]);
 
     let bad = manager
-        .resolve_application_request("test-app@1.service", vec!["/etc/passwd".to_owned()])
+        .resolve_application_request(
+            "test-app@1.service".to_owned(),
+            vec!["/etc/passwd".to_owned()],
+        )
         .unwrap_err();
     assert!(bad.to_string().contains("invalid application argument"));
 
@@ -620,7 +624,7 @@ async fn start_application_uses_transient_unit() {
 
     let snapshot = manager
         .start_application(
-            "test-app@1.service",
+            "test-app@1.service".to_owned(),
             vec!["https://example.com".to_owned(), "--incognito".to_owned()],
         )
         .await
@@ -670,7 +674,7 @@ async fn start_application_propagates_transient_start_failure() {
     );
 
     let error = manager
-        .start_application("test-app@1.service", vec![])
+        .start_application("test-app@1.service".to_owned(), vec![])
         .await
         .unwrap_err();
 
@@ -696,7 +700,7 @@ async fn start_application_rejects_empty_command_before_backend_call() {
     );
 
     let error = manager
-        .start_application("test-app@1.service", vec![])
+        .start_application("test-app@1.service".to_owned(), vec![])
         .await
         .unwrap_err();
 
@@ -754,7 +758,10 @@ async fn start_application_prefers_merge_candidate() {
     );
 
     let snapshot = manager
-        .start_application("test-app@1.service", vec!["https://example.com".to_owned()])
+        .start_application(
+            "test-app@1.service".to_owned(),
+            vec!["https://example.com".to_owned()],
+        )
         .await
         .unwrap();
 
@@ -777,7 +784,7 @@ async fn start_application_returns_go_dead_unit_shape_when_transient_unit_disapp
     );
 
     let snapshot = manager
-        .start_application("test-app@1.service", vec![])
+        .start_application("test-app@1.service".to_owned(), vec![])
         .await
         .unwrap();
 
@@ -803,7 +810,7 @@ async fn kill_unit_targets_all_processes() {
     );
     let manager = ServiceManager::new(vec!["foo.service".to_owned()], vec![], backend.clone());
 
-    manager.kill_unit("foo.service").await.unwrap();
+    manager.kill_unit("foo.service".to_owned()).await.unwrap();
 
     assert_eq!(
         *backend.calls.lock().unwrap(),
@@ -823,7 +830,10 @@ async fn monitor_unit_streams_samples() {
     let backend = FakeBackend::default();
     let manager = ServiceManager::new(vec!["foo.service".to_owned()], vec![], backend.clone());
 
-    let stream = manager.monitor_unit("foo.service").await.unwrap();
+    let stream = manager
+        .monitor_unit("foo.service".to_owned())
+        .await
+        .unwrap();
     let handle = tokio::spawn(async move { stream.collect::<Vec<_>>().await });
     tokio::task::yield_now().await;
     tokio::time::advance(std::time::Duration::from_secs(21)).await;
