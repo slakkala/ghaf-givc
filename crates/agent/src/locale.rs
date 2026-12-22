@@ -28,9 +28,7 @@ impl LocaleServer {
         let args = build_locale_args(assignments)?;
         run_command(
             "localectl",
-            ["set-locale"]
-                .into_iter()
-                .chain(args.iter().map(String::as_str)),
+            std::iter::once("set-locale").chain(args.iter().map(String::as_str)),
         )
         .await
         .context("failed to set locale")?;
@@ -40,14 +38,7 @@ impl LocaleServer {
         } else {
             vec!["--user".to_owned(), "set-environment".to_owned()]
         };
-        let _ = run_command(
-            "systemctl",
-            systemctl_args
-                .iter()
-                .map(String::as_str)
-                .chain(args.iter().map(String::as_str)),
-        )
-        .await;
+        let _ = run_command("systemctl", systemctl_args.iter().chain(args.iter())).await;
 
         Ok(())
     }
@@ -109,9 +100,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut cmd = Command::new(name);
-    cmd.args(args);
-    let status = cmd
+    let status = Command::new(name)
+        .args(args)
         .status()
         .await
         .with_context(|| format!("failed to run {name}"))?;
