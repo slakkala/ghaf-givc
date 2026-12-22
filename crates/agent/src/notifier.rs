@@ -9,7 +9,7 @@ use givc_common::{pb, tonic::RewrapErr};
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 use tonic::{Request, Response, Status};
-use tracing::error;
+use tracing::warn;
 
 pub use pb::notify::user_notification_service_server::UserNotificationServiceServer;
 
@@ -30,12 +30,12 @@ impl UserNotifierServer {
             .with_context(|| format!("could not read directory '{}'", self.socket_dir.display()))?;
 
         while let Some(entry) = entries.next_entry().await? {
-            if !entry.file_type().await?.is_socket() {
+            if !entry.file_type().await.is_ok_and(|t| t.is_socket()) {
                 continue;
             }
 
             if let Err(e) = send_message_to_socket(&entry.path(), json_message).await {
-                error!("error sending message to socket {e}")
+                warn!("error sending message to socket {e}")
             };
         }
 
@@ -50,7 +50,7 @@ impl pb::notify::user_notification_service_server::UserNotificationService for U
         request: Request<pb::notify::UserNotification>,
     ) -> Result<Response<pb::notify::Status>, Status> {
         let notification = request.into_inner();
-        let json = notification_to_json(&notification).into_bytes();
+        let json = notification_to_json(notification).into_bytes();
         self.broadcast_notification(&json).await.rewrap_err()?;
         Ok(Response::new(pb::notify::Status {
             status: "Notification sent".to_owned(),
@@ -58,18 +58,17 @@ impl pb::notify::user_notification_service_server::UserNotificationService for U
     }
 }
 
-fn notification_to_json(notification: &pb::notify::UserNotification) -> String {
-    let mut json = serde_json::Map::new();
-    for (key, value) in [
-        ("Event", &notification.event),
-        ("Title", &notification.title),
-        ("Icon", &notification.icon),
-        ("Message", &notification.message),
-    ] {
-        if !value.is_empty() {
-            json.insert(key.to_owned(), serde_json::Value::String(value.clone()));
-        }
-    }
+fn notification_to_json(notification: pb::notify::UserNotification) -> String {
+    let mut json: serde_json::Map<_, _> = [
+        ("Event", notification.event),
+        ("Title", notification.title),
+        ("Icon", notification.icon),
+        ("Message", notification.message),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| (!v.is_empty()).then(|| (k.to_owned(), v.into())))
+    .collect();
+
     if notification.urgency != pb::notify::UrgencyLevel::Low as i32 {
         let urgency = pb::notify::UrgencyLevel::try_from(notification.urgency).map_or_else(
             |_| serde_json::json!(notification.urgency),
@@ -95,7 +94,7 @@ mod tests {
 
     #[test]
     fn formats_json() {
-        let json = notification_to_json(&pb::notify::UserNotification {
+        let json = notification_to_json(pb::notify::UserNotification {
             event: "event".to_owned(),
             title: "title".to_owned(),
             urgency: pb::notify::UrgencyLevel::Critical as i32,
@@ -108,7 +107,7 @@ mod tests {
 
     #[test]
     fn formats_notification_as_protojson() {
-        let json = notification_to_json(&pb::notify::UserNotification {
+        let json = notification_to_json(pb::notify::UserNotification {
             event: "event".to_owned(),
             title: "title".to_owned(),
             urgency: pb::notify::UrgencyLevel::Critical as i32,
@@ -127,7 +126,7 @@ mod tests {
 
     #[test]
     fn protojson_omits_default_fields() {
-        let json = notification_to_json(&pb::notify::UserNotification::default());
+        let json = notification_to_json(pb::notify::UserNotification::default());
         assert_eq!(json, "{}");
     }
 
