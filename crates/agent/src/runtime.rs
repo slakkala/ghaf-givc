@@ -241,7 +241,7 @@ impl AgentRuntime {
             start_registration_worker(config.clone(), reg_backend, started_rx);
 
             let manager = ServiceManager::new(
-                self.config.network.agent.services.clone(),
+                self.config.services.clone(),
                 self.config.capabilities.applications.clone(),
                 backend,
             );
@@ -265,58 +265,56 @@ impl AgentRuntime {
 
             let mut server = Server::builder().layer(interceptor).add_service(reflect);
 
-            if self.config.capabilities.exec.enabled {
-                server = server.add_service(ExecServiceServer::new(ExecService::new()));
-            }
-            if self.config.capabilities.ctap.enabled {
-                server = server.add_service(CtapServiceServer::new(CtapService::new()));
-            }
-            let policyadmin_service: Option<PolicyAdminServerServer<_>> =
-                if self.config.capabilities.policy.enabled {
-                    Some(PolicyAdminServerServer::new(PolicyAdminServer::new(
-                        self.config.capabilities.policy.store_path.clone(),
-                        self.config.capabilities.policy.policies.clone(),
-                    )))
-                } else {
-                    None
-                };
+            server = server.add_optional_service(
+                self.config
+                    .capabilities
+                    .exec
+                    .enabled
+                    .then(|| ExecServiceServer::new(ExecService::new())),
+            );
+            server = server.add_optional_service(
+                self.config
+                    .capabilities
+                    .ctap
+                    .enabled
+                    .then(|| CtapServiceServer::new(CtapService::new())),
+            );
+            let policyadmin_service = self
+                .config
+                .capabilities
+                .policy
+                .enabled
+                .then(|| PolicyAdminServer::new(self.config.capabilities.policy.clone()))
+                .transpose()?
+                .map(PolicyAdminServerServer::new);
             server = server.add_optional_service(policyadmin_service);
 
-            let update_service: Option<UpdateServiceServer> =
-                if self.config.capabilities.update.enabled {
-                    Some(UpdateServiceServer::new(UpdateService::new(
+            server =
+                server.add_optional_service(self.config.capabilities.update.enabled.then(|| {
+                    UpdateServiceServer::new(UpdateService::new(
                         self.config.capabilities.update.clone(),
-                    )))
-                } else {
-                    None
-                };
-            server = server.add_optional_service(update_service);
+                    ))
+                }));
 
             server = server.add_service(UnitControlServiceServer::new(UnitControlService::new(
                 manager,
             )));
 
-            let hwid_service: Option<HwidServiceServer<_>> =
-                if self.config.capabilities.hwid.enabled {
-                    Some(HwidServiceServer::new(HwIdServer::new(
-                        Some(self.config.capabilities.hwid.interface.clone())
-                            .filter(|i| !i.is_empty()),
-                    )))
-                } else {
-                    None
-                };
-            server = server.add_optional_service(hwid_service);
+            server =
+                server.add_optional_service(self.config.capabilities.hwid.enabled.then(|| {
+                    HwidServiceServer::new(HwIdServer::new(self.config.capabilities.hwid.clone()))
+                }));
 
             server = server.add_service(LocaleClientServer::new(LocaleServer::new()));
 
-            let notifier_service: Option<UserNotificationServiceServer<_>> =
-                if self.config.capabilities.notifier.enabled {
-                    Some(UserNotificationServiceServer::new(UserNotifierServer::new(
-                        self.config.capabilities.notifier.socket.clone().into(),
-                    )))
-                } else {
-                    None
-                };
+            let notifier_service = self
+                .config
+                .capabilities
+                .notifier
+                .enabled
+                .then(|| UserNotifierServer::new(self.config.capabilities.notifier.clone()))
+                .transpose()?
+                .map(UserNotificationServiceServer::new);
             server = server.add_optional_service(notifier_service);
 
             server = server.add_service(StatsServiceServer::new(StatsServer::new()));

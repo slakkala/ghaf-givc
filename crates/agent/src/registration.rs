@@ -112,7 +112,7 @@ async fn register_agent(config: &AgentConfig, backend: &ZbusBackend) -> Result<(
     admin
         .register_service(
             agent_service_name.clone(),
-            config.identity.parent.clone(),
+            config.identity.parent.clone().unwrap_or_default(),
             config.identity.r#type.try_into()?,
             endpoint_entry(&config.network.agent)?,
             snapshot_to_unit_status(unit_status),
@@ -125,7 +125,7 @@ async fn register_agent(config: &AgentConfig, backend: &ZbusBackend) -> Result<(
 
 async fn register_services(config: &AgentConfig, backend: &ZbusBackend) -> Result<()> {
     let admin = admin_client(config)?;
-    for (service, sub_type) in &config.capabilities.units {
+    for (service, sub_type) in &config.units {
         if !service.ends_with(".service") {
             continue;
         }
@@ -157,11 +157,15 @@ async fn register_services(config: &AgentConfig, backend: &ZbusBackend) -> Resul
 }
 
 fn admin_client(config: &AgentConfig) -> Result<AdminClient> {
-    let admin_tls_name = if config.network.admin.transport.name.is_empty() {
-        "admin.ghaf".to_owned()
-    } else {
-        config.network.admin.transport.name.clone()
-    };
+    let admin_tls_name = config
+        .network
+        .admin
+        .transport
+        .name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("admin.ghaf")
+        .to_owned();
     let admin_tls = config.network.tls_config.clone().map(|mut tls| {
         tls.tls_name = Some(admin_tls_name.clone());
         (admin_tls_name.clone(), tls)
@@ -175,7 +179,7 @@ fn admin_client(config: &AgentConfig) -> Result<AdminClient> {
 fn endpoint_entry(endpoint: &AgentEndpointConfig) -> Result<EndpointEntry> {
     Ok(EndpointEntry {
         address: endpoint.transport.clone().try_into()?,
-        tls_name: endpoint.transport.name.clone(),
+        tls_name: endpoint.transport.name.clone().unwrap_or_default(),
     })
 }
 

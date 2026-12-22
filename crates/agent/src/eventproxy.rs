@@ -449,7 +449,7 @@ async fn start_event_proxy_service(
                     return;
                 }
             };
-            info!(addr = ?listen_addr, device = %event.device, "event: server starting");
+            info!(addr = ?listen_addr, device = ?event.device, "event: server starting");
             let server = server.add_service(grpc_service).add_service(reflect);
             let mut shutdown = shutdown;
             let result = if let Some(acceptor) = tls_acceptor {
@@ -506,8 +506,13 @@ async fn run_event_proxy_producer(
     mut shutdown: crate::runtime::AgentShutdown,
 ) -> Result<()> {
     let controller = EventProxyController::new(event.transport.clone());
+    let target_device = event
+        .device
+        .as_deref()
+        .filter(|device| !device.is_empty())
+        .context("event producer device is missing")?;
     let handler = controller
-        .monitor_input_device(&event.device, &shutdown)
+        .monitor_input_device(target_device, &shutdown)
         .await?;
     let (dev, device_info) = controller.open_and_extract(&handler)?;
     let event_stream = dev
@@ -659,15 +664,18 @@ fn endpoint_from_transport(
 ) -> Result<ClientEndpointConfig> {
     let mut tls = tls;
     if let Some(tls_config) = tls.as_mut() {
-        tls_config.tls_name = Some(transport.name.clone());
+        tls_config.tls_name = transport.name.clone().filter(|name| !name.is_empty());
     }
-    let address =
-        EndpointAddress::from_protocol(&transport.protocol, &transport.address, &transport.port)?;
+    let address = EndpointAddress::from_protocol(
+        &transport.protocol,
+        &transport.address,
+        transport.port.as_deref().unwrap_or_default(),
+    )?;
 
     Ok(ClientEndpointConfig {
         transport: CommonTransportConfig {
             address,
-            tls_name: transport.name.clone(),
+            tls_name: transport.name.clone().unwrap_or_default(),
         },
         tls,
     })
@@ -791,8 +799,8 @@ mod tests {
             transport: crate::config::TransportConfig {
                 protocol: protocol.to_owned(),
                 address: address.to_owned(),
-                port: port.to_owned(),
-                name: String::new(),
+                port: Some(port.to_owned()),
+                name: None,
             },
             ..Default::default()
         }
@@ -1108,8 +1116,8 @@ mod tests {
         let transport = crate::config::TransportConfig {
             protocol: "tcp".to_owned(),
             address: "192.0.2.20".to_owned(),
-            port: "9014".to_owned(),
-            name: "gui-vm".to_owned(),
+            port: Some("9014".to_owned()),
+            name: Some("gui-vm".to_owned()),
         };
         let tls = Some(givc_client::endpoint::TlsConfig {
             ca_cert_file_path: Default::default(),

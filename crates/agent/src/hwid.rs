@@ -6,9 +6,17 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use givc_common::pb;
+use serde::Deserialize;
 use tonic::{Request, Response, Status};
 
 pub use pb::hwid::hwid_service_server::HwidServiceServer;
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct HwidConfig {
+    #[serde(rename = "enable", default)]
+    pub enabled: bool,
+    pub interface: Option<String>,
+}
 
 #[derive(Debug, Clone)]
 pub struct HwIdServer {
@@ -17,8 +25,10 @@ pub struct HwIdServer {
 
 impl HwIdServer {
     #[must_use]
-    pub fn new(iface: Option<String>) -> Self {
-        Self { iface }
+    pub fn new(config: HwidConfig) -> Self {
+        Self {
+            iface: config.interface.filter(|iface| !iface.is_empty()),
+        }
     }
 
     /// # Errors
@@ -100,7 +110,7 @@ mod tests {
 
     #[test]
     fn automatic_interface_is_not_selected_at_construction() {
-        let server = HwIdServer::new(None);
+        let server = HwIdServer::new(HwidConfig::default());
 
         assert!(server.iface.is_none());
     }

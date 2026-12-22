@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use givc_common::{pb, tonic::RewrapErr};
 use sha2::{Digest, Sha256};
 use tokio::fs;
@@ -17,12 +17,22 @@ use tonic::{Request, Response, Status};
 
 pub use pb::policyadmin::policy_admin_server::PolicyAdminServer as PolicyAdminServerServer;
 
+#[derive(Debug, Clone, serde::Deserialize, Default)]
+pub struct PolicyConfig {
+    #[serde(rename = "enable", default)]
+    pub enabled: bool,
+    #[serde(rename = "storePath")]
+    pub store_path: Option<PathBuf>,
+    #[serde(default)]
+    pub policies: HashMap<String, PathBuf>,
+}
+
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PolicyDetail {
     #[serde(rename = "Destination")]
-    destination: String,
+    destination: PathBuf,
     #[serde(rename = "Sha")]
     sha: String,
 }
@@ -36,10 +46,16 @@ pub struct PolicyAdminServer {
 
 impl PolicyAdminServer {
     #[must_use]
-    pub fn new(store_path: String, policies: HashMap<String, String>) -> Self {
-        let store_path = PathBuf::from(store_path);
+    /// # Errors
+    /// Fails if the policy store path is missing.
+    pub fn new(config: PolicyConfig) -> Result<Self> {
+        let store_path = config
+            .store_path
+            .filter(|path| !path.as_os_str().is_empty())
+            .context("policy store path is missing")?;
 
-        let configured_policy_map: HashMap<_, _> = policies
+        let configured_policy_map: HashMap<_, _> = config
+            .policies
             .into_iter()
             .map(|(name, destination)| {
                 (
@@ -56,11 +72,11 @@ impl PolicyAdminServer {
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or(configured_policy_map);
 
-        Self {
+        Ok(Self {
             store_path,
             policy_map: Mutex::new(policy_map),
             update_lock: AsyncMutex::new(()),
-        }
+        })
     }
 
     fn temp_dir(&self) -> PathBuf {
@@ -90,10 +106,10 @@ impl PolicyAdminServer {
         let policy_file = policy_dir.join("policy.bin");
         fs::create_dir_all(&policy_dir).await?;
 
-        if destination.is_empty() {
+        if destination.as_os_str().is_empty() {
             fs::rename(pulled_policy_path, &policy_file).await?;
         } else {
-            copy_policy(pulled_policy_path, Path::new(&destination)).await?;
+            copy_policy(pulled_policy_path, &destination).await?;
             fs::rename(pulled_policy_path, &policy_file).await?;
         }
 
@@ -233,6 +249,11 @@ async fn copy_policy(src: &Path, dest: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_store_path_is_rejected() {
+        assert!(PolicyAdminServer::new(PolicyConfig::default()).is_err());
+    }
     use std::time::{SystemTime, UNIX_EPOCH};
     use tokio::sync::mpsc;
     use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
@@ -286,17 +307,22 @@ mod tests {
     #[tokio::test]
     async fn loads_persisted_policy_state_after_reconstruction() {
         let store = test_store();
-        let server = PolicyAdminServer::new(
-            store.to_string_lossy().into_owned(),
-            HashMap::from([("network".to_owned(), String::new())]),
-        );
+        let server = PolicyAdminServer::new(PolicyConfig {
+            store_path: Some(store.clone()),
+            policies: HashMap::from([("network".to_owned(), PathBuf::new())]),
+            ..Default::default()
+        })
+        .unwrap();
         let pulled = store.join("incoming.bin");
         fs::create_dir_all(&store).await.unwrap();
         fs::write(&pulled, b"policy-v1").await.unwrap();
         server.update_policy("network", &pulled).await.unwrap();
 
-        let restarted =
-            PolicyAdminServer::new(store.to_string_lossy().into_owned(), HashMap::new());
+        let restarted = PolicyAdminServer::new(PolicyConfig {
+            store_path: Some(store.clone()),
+            ..Default::default()
+        })
+        .unwrap();
         let (destination, sha) = {
             let persisted = restarted.policy_map.lock().unwrap();
             (
@@ -304,7 +330,7 @@ mod tests {
                 persisted["network"].sha.clone(),
             )
         };
-        assert_eq!(destination, "");
+        assert_eq!(destination, PathBuf::new());
         assert_eq!(
             sha,
             file_hash(&store.join("network/policy.bin")).await.unwrap()
@@ -315,10 +341,12 @@ mod tests {
     #[tokio::test]
     async fn persisted_policy_fields_keep_go_json_casing() {
         let store = test_store();
-        let server = PolicyAdminServer::new(
-            store.to_string_lossy().into_owned(),
-            HashMap::from([("network".to_owned(), String::new())]),
-        );
+        let server = PolicyAdminServer::new(PolicyConfig {
+            store_path: Some(store.clone()),
+            policies: HashMap::from([("network".to_owned(), PathBuf::new())]),
+            ..Default::default()
+        })
+        .unwrap();
         let pulled = store.join("incoming.bin");
         fs::create_dir_all(&store).await.unwrap();
         fs::write(&pulled, b"policy-v1").await.unwrap();
@@ -338,13 +366,15 @@ mod tests {
     #[tokio::test]
     async fn simultaneous_policy_streams_keep_separate_artifacts() {
         let store = test_store();
-        let service = PolicyAdminServer::new(
-            store.to_string_lossy().into_owned(),
-            HashMap::from([
-                ("first".to_owned(), String::new()),
-                ("second".to_owned(), String::new()),
+        let service = PolicyAdminServer::new(PolicyConfig {
+            store_path: Some(store.clone()),
+            policies: HashMap::from([
+                ("first".to_owned(), PathBuf::new()),
+                ("second".to_owned(), PathBuf::new()),
             ]),
-        );
+            ..Default::default()
+        })
+        .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {

@@ -1,4 +1,5 @@
 use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
 use serde::Deserialize;
@@ -18,11 +19,29 @@ use givc_common::pb::update::{
     update_server::{Update, UpdateServer},
 };
 
-use crate::config::UpdateConfig;
-
 mod local;
 
 pub type UpdateServiceServer = UpdateServer<UpdateService>;
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UpdateConfig {
+    #[serde(rename = "enable", default)]
+    pub enabled: bool,
+    pub signature_path: Option<PathBuf>,
+    pub trusted_key: Option<PathBuf>,
+    pub uki_trusted_cert: Option<PathBuf>,
+    pub target: Option<String>,
+    #[serde(
+        rename = "acceptedGenerationFile",
+        default = "default_accepted_generation_file"
+    )]
+    pub accepted_generation_file: PathBuf,
+}
+
+fn default_accepted_generation_file() -> PathBuf {
+    "/persist/common/ota/accepted-generation".into()
+}
 
 #[derive(Clone, Debug)]
 pub struct UpdateService {
@@ -170,7 +189,7 @@ impl Update for UpdateService {
         &self,
         request: Request<ImageInstallRequest>,
     ) -> Result<Response<Self::ImageInstallStream>, Status> {
-        validate_trust(&self.config)?;
+        let (trusted_key, uki_trusted_cert, target) = validate_trust(&self.config)?;
         let request = request.into_inner();
         let mut args = vec![
             "image".to_owned(),
@@ -178,19 +197,23 @@ impl Update for UpdateService {
             "--manifest".to_owned(),
             request.manifest.clone(),
             "--trusted-key".to_owned(),
-            self.config.trusted_key.display().to_string(),
+            trusted_key.display().to_string(),
             "--uki-trusted-cert".to_owned(),
-            self.config.uki_trusted_cert.display().to_string(),
+            uki_trusted_cert.display().to_string(),
             "--target".to_owned(),
-            self.config.target.clone(),
+            target.to_owned(),
             "--accepted-generation-file".to_owned(),
             self.config.accepted_generation_file.display().to_string(),
         ];
-        let signature = if self.config.signature_path.as_os_str().is_empty() {
-            format!("{}.sig", request.manifest)
-        } else {
-            self.config.signature_path.display().to_string()
-        };
+        let signature = self
+            .config
+            .signature_path
+            .as_deref()
+            .filter(|path| !path.as_os_str().is_empty())
+            .map_or_else(
+                || format!("{}.sig", request.manifest),
+                |path| path.display().to_string(),
+            );
         args.extend(["--signature".to_owned(), signature]);
         let stream = output_stream::<ImageInstallResponse>(args).await?;
         Ok(Response::new(Box::pin(stream)))
@@ -260,16 +283,24 @@ fn registry_prefix(insecure: bool, credentials: Option<&RegistryCredentials>) ->
     args
 }
 
-fn validate_trust(config: &UpdateConfig) -> Result<(), Status> {
-    if config.trusted_key.is_empty()
-        || config.uki_trusted_cert.is_empty()
-        || config.target.is_empty()
-    {
-        return Err(Status::failed_precondition(
-            "update trust policy is incomplete",
-        ));
-    }
-    Ok(())
+fn validate_trust(config: &UpdateConfig) -> Result<(&Path, &Path, &str), Status> {
+    let incomplete = || Status::failed_precondition("update trust policy is incomplete");
+    let trusted_key = config
+        .trusted_key
+        .as_deref()
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or_else(incomplete)?;
+    let uki_trusted_cert = config
+        .uki_trusted_cert
+        .as_deref()
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or_else(incomplete)?;
+    let target = config
+        .target
+        .as_deref()
+        .filter(|target| !target.is_empty())
+        .ok_or_else(incomplete)?;
+    Ok((trusted_key, uki_trusted_cert, target))
 }
 
 fn parse_jsonl_result<T: for<'de> Deserialize<'de>>(stdout: &[u8]) -> Result<T, Status> {
@@ -707,8 +738,8 @@ impl From<GenerationDetails> for Generation {
 
 #[cfg(test)]
 mod tests {
+    use super::UpdateConfig;
     use super::{parse_jsonl_result, parse_pull_line, registry_prefix, validate_trust};
-    use crate::config::UpdateConfig;
     use givc_common::pb::update::{
         self, RegistryBasicAuth, RegistryCredentials, RegistryDiscoverRequest,
     };

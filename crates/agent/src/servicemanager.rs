@@ -521,7 +521,7 @@ fn validate_url(arg: &str) -> bool {
     }
 }
 
-fn validate_file_path(arg: &str, directories: &[String]) -> bool {
+fn validate_file_path(arg: &str, directories: &[std::path::PathBuf]) -> bool {
     let path = std::path::Path::new(arg);
     if !APP_FILE_PATH_RE.is_match(arg)
         || !path.is_absolute()
@@ -535,7 +535,6 @@ fn validate_file_path(arg: &str, directories: &[String]) -> bool {
     }
 
     if !directories.iter().any(|directory| {
-        let directory = std::path::Path::new(directory);
         path.starts_with(directory)
             && std::fs::canonicalize(path)
                 .ok()
@@ -632,7 +631,7 @@ mod application_validation_tests {
         for path in valid_paths.iter().chain(std::iter::once(&outside_path)) {
             std::fs::write(path, b"test").unwrap();
         }
-        let directory = allowed.to_string_lossy().into_owned();
+        let directory = allowed;
 
         for path in &valid_paths {
             assert!(
@@ -645,24 +644,21 @@ mod application_validation_tests {
         let invalid = [
             (
                 valid_paths[0].to_string_lossy().into_owned(),
-                vec!["tmp".to_owned()],
+                vec!["tmp".into()],
             ),
             (valid_paths[0].to_string_lossy().into_owned(), vec![]),
             (
                 valid_paths[0].to_string_lossy().into_owned(),
-                vec!["/etc".to_owned()],
+                vec!["/etc".into()],
             ),
-            ("//something.txt".to_owned(), vec!["/etc".to_owned()]),
-            ("../../something.txt".to_owned(), vec!["/etc".to_owned()]),
-            ("../something.txt".to_owned(), vec!["/etc".to_owned()]),
-            ("//../../something.txt ".to_owned(), vec!["/etc".to_owned()]),
-            (
-                "/a/b/c/../something.txt ".to_owned(),
-                vec!["/etc".to_owned()],
-            ),
+            ("//something.txt".to_owned(), vec!["/etc".into()]),
+            ("../../something.txt".to_owned(), vec!["/etc".into()]),
+            ("../something.txt".to_owned(), vec!["/etc".into()]),
+            ("//../../something.txt ".to_owned(), vec!["/etc".into()]),
+            ("/a/b/c/../something.txt ".to_owned(), vec!["/etc".into()]),
             (
                 "/etc/password $(touch /etc/something)".to_owned(),
-                vec!["/etc".to_owned()],
+                vec!["/etc".into()],
             ),
             (
                 outside_path.to_string_lossy().into_owned(),

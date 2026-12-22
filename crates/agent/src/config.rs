@@ -9,29 +9,40 @@ use givc_common::address::EndpointAddress;
 use givc_common::types::{ServiceType, UnitType, VmType};
 use serde::Deserialize;
 
-#[derive(Debug, Clone, Deserialize, Default)]
+use crate::hwid::HwidConfig;
+use crate::notifier::NotifierConfig;
+use crate::policyadmin::PolicyConfig;
+use crate::update::UpdateConfig;
+
+#[derive(Debug, Clone, Default)]
 pub struct AgentConfig {
     pub identity: IdentityConfig,
-
     pub network: NetworkConfig,
-
     pub capabilities: CapabilitiesConfig,
-
-    #[serde(rename = "accessControl", default)]
     pub access_control: AccessControlConfig,
+    pub units: HashMap<String, u32>,
+    pub services: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct AgentConfigFile {
+    identity: IdentityConfigFile,
+    network: NetworkConfigFile,
+    capabilities: CapabilitiesConfigFile,
+    #[serde(default)]
+    access_control: AccessControlConfig,
 }
 
 impl AgentConfig {
     /// # Errors
-    /// Fails if file read or JSON parse fails.
+    /// Fails if the file cannot be read, parsed, or converted to runtime settings.
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        let data = std::fs::read_to_string(path.as_ref())
+        let data = std::fs::read(path.as_ref())
             .with_context(|| format!("failed to read config file {}", path.as_ref().display()))?;
-        let mut config: Self = serde_json::from_str(&data)
+        let config: AgentConfigFile = serde_json::from_slice(&data)
             .with_context(|| format!("failed to parse JSON config {}", path.as_ref().display()))?;
-        config.populate()?;
-        config.access_control.validate()?;
-        Ok(config)
+        config.try_into()
     }
 
     /// # Errors
@@ -45,23 +56,62 @@ impl AgentConfig {
     pub fn listen_addr(&self) -> Result<SocketAddr> {
         self.network.agent.transport.listen_addr()
     }
+}
 
-    /// # Errors
-    /// Fails if TLS config cannot be derived.
-    fn populate(&mut self) -> Result<()> {
-        self.identity.service_name = format!("givc-{}.service", self.identity.name);
+impl TryFrom<AgentConfigFile> for AgentConfig {
+    type Error = anyhow::Error;
 
-        self.capabilities.units = HashMap::new();
-        self.capabilities.units.extend(
-            self.capabilities
-                .services
-                .iter()
-                .map(|srv| (srv.clone(), self.identity.sub_type)),
-        );
+    fn try_from(file: AgentConfigFile) -> Result<Self> {
+        let AgentConfigFile {
+            identity,
+            mut network,
+            capabilities,
+            mut access_control,
+        } = file;
+        access_control.rules_file = non_empty_path(access_control.rules_file);
+        access_control.validate()?;
+        let CapabilitiesConfigFile {
+            services: configured_services,
+            vm_services,
+            runtime: mut capabilities,
+        } = capabilities;
+        network.admin.transport.name = non_empty_string(network.admin.transport.name);
+        network.agent.transport.name = non_empty_string(network.agent.transport.name);
+        network.admin.transport.port = non_empty_string(network.admin.transport.port);
+        network.agent.transport.port = non_empty_string(network.agent.transport.port);
+        capabilities.hwid.interface = non_empty_string(capabilities.hwid.interface);
+        capabilities.notifier.socket = non_empty_path(capabilities.notifier.socket);
+        capabilities.policy.store_path = non_empty_path(capabilities.policy.store_path);
+        if capabilities.notifier.enabled && capabilities.notifier.socket.is_none() {
+            bail!("notifier is enabled, but socket is missing");
+        }
+        if capabilities.policy.enabled && capabilities.policy.store_path.is_none() {
+            bail!("policy is enabled, but storePath is missing");
+        }
+        capabilities.update.signature_path = non_empty_path(capabilities.update.signature_path);
+        capabilities.update.trusted_key = non_empty_path(capabilities.update.trusted_key);
+        capabilities.update.uki_trusted_cert = non_empty_path(capabilities.update.uki_trusted_cert);
+        capabilities.update.target = non_empty_string(capabilities.update.target);
+        for event in &mut capabilities.event_proxy.events {
+            event.transport.name = non_empty_string(event.transport.name.take());
+            event.transport.port = non_empty_string(event.transport.port.take());
+            event.device = non_empty_string(event.device.take());
+            event.consumer.permitted_source =
+                non_empty_string(event.consumer.permitted_source.take());
+        }
+        for socket in &mut capabilities.socket_proxy.sockets {
+            socket.transport.name = non_empty_string(socket.transport.name.take());
+            socket.transport.port = non_empty_string(socket.transport.port.take());
+        }
+        let service_name = format!("givc-{}.service", identity.name);
+        let mut units: HashMap<_, _> = configured_services
+            .into_iter()
+            .map(|service| (service, identity.sub_type))
+            .collect();
 
-        if !self.capabilities.vm_services.admin_vm.is_empty() {
-            self.capabilities.units.insert(
-                self.capabilities.vm_services.admin_vm.clone(),
+        if let Some(admin_vm) = vm_services.admin_vm.filter(|name| !name.is_empty()) {
+            units.insert(
+                admin_vm,
                 u32::from(UnitType {
                     vm: VmType::AdmVM,
                     service: ServiceType::VM,
@@ -69,92 +119,100 @@ impl AgentConfig {
             );
         }
 
-        self.capabilities
-            .units
-            .extend(self.capabilities.vm_services.sys_vms.iter().map(|vm| {
-                (
-                    vm.clone(),
-                    u32::from(UnitType {
-                        vm: VmType::SysVM,
-                        service: ServiceType::VM,
-                    }),
-                )
-            }));
+        units.extend(vm_services.sys_vms.into_iter().map(|vm| {
+            (
+                vm,
+                u32::from(UnitType {
+                    vm: VmType::SysVM,
+                    service: ServiceType::VM,
+                }),
+            )
+        }));
 
-        self.capabilities
-            .units
-            .extend(self.capabilities.vm_services.app_vms.iter().map(|vm| {
-                (
-                    vm.clone(),
-                    u32::from(UnitType {
-                        vm: VmType::AppVM,
-                        service: ServiceType::VM,
-                    }),
-                )
-            }));
+        units.extend(vm_services.app_vms.into_iter().map(|vm| {
+            (
+                vm,
+                u32::from(UnitType {
+                    vm: VmType::AppVM,
+                    service: ServiceType::VM,
+                }),
+            )
+        }));
 
-        self.network.tls_config = if self.network.tls.enable {
-            Some(self.network.tls.to_tls_config()?)
+        let tls_config = if network.tls.enable {
+            Some(network.tls.to_tls_config()?)
         } else {
             None
         };
-
-        self.network.admin.services.clear();
-        self.network.admin.tls_config = self.network.tls_config.clone();
-
-        self.network.agent.services = std::iter::once(self.identity.service_name.clone())
-            .chain(self.capabilities.units.keys().cloned())
+        let services = std::iter::once(service_name.clone())
+            .chain(units.keys().cloned())
             .collect();
-        self.network.agent.tls_config = self.network.tls_config.clone();
-        self.network.agent.acl_config = self.access_control.clone();
-
-        Ok(())
+        Ok(Self {
+            identity: IdentityConfig {
+                r#type: identity.r#type,
+                sub_type: identity.sub_type,
+                parent: non_empty_string(identity.parent),
+                name: identity.name,
+                service_name,
+            },
+            network: NetworkConfig {
+                admin: network.admin,
+                agent: network.agent,
+                tls_config,
+            },
+            capabilities,
+            access_control,
+            units,
+            services,
+        })
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
+fn non_empty_string(value: Option<String>) -> Option<String> {
+    value.filter(|value| !value.is_empty())
+}
+
+fn non_empty_path(value: Option<PathBuf>) -> Option<PathBuf> {
+    value.filter(|value| !value.as_os_str().is_empty())
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct IdentityConfig {
     pub r#type: u32,
-
     pub sub_type: u32,
-
-    #[serde(default)]
-    pub parent: String,
-
-    #[serde(default)]
+    pub parent: Option<String>,
     pub name: String,
-
-    #[serde(skip, default)]
     pub service_name: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct IdentityConfigFile {
+    r#type: u32,
+    sub_type: u32,
+    parent: Option<String>,
+    name: String,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct NetworkConfig {
     pub admin: EndpointConfig,
-
     pub agent: EndpointConfig,
-
-    #[serde(default)]
-    pub tls: TlsConfigJson,
-
-    #[serde(skip, default)]
     pub tls_config: Option<TlsConfig>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct NetworkConfigFile {
+    admin: EndpointConfig,
+    agent: EndpointConfig,
+    #[serde(default)]
+    tls: TlsConfigFile,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct EndpointConfig {
     #[serde(default)]
     pub transport: TransportConfig,
-
-    #[serde(skip, default)]
-    pub services: Vec<String>,
-
-    #[serde(skip, default)]
-    pub tls_config: Option<TlsConfig>,
-
-    #[serde(skip, default)]
-    pub acl_config: AccessControlConfig,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -165,17 +223,19 @@ pub struct TransportConfig {
     #[serde(rename = "addr", default)]
     pub address: String,
 
-    #[serde(default)]
-    pub port: String,
+    pub port: Option<String>,
 
-    #[serde(default)]
-    pub name: String,
+    pub name: Option<String>,
 }
 
 impl TryInto<EndpointAddress> for TransportConfig {
     type Error = anyhow::Error;
     fn try_into(self) -> anyhow::Result<EndpointAddress> {
-        EndpointAddress::from_protocol(self.protocol, self.address, self.port)
+        EndpointAddress::from_protocol(
+            self.protocol,
+            self.address,
+            self.port.as_deref().unwrap_or_default(),
+        )
     }
 }
 
@@ -189,10 +249,10 @@ impl TransportConfig {
                     .address
                     .parse()
                     .with_context(|| format!("invalid tcp address {}", self.address))?;
-                let port: u16 = self
-                    .port
+                let port = self.port.as_deref().context("tcp port is missing")?;
+                let port: u16 = port
                     .parse()
-                    .with_context(|| format!("invalid tcp port {}", self.port))?;
+                    .with_context(|| format!("invalid tcp port {port}"))?;
                 Ok(tokio_listener::ListenerAddress::Tcp(SocketAddr::new(
                     addr, port,
                 )))
@@ -200,12 +260,12 @@ impl TransportConfig {
             "unix" => Ok(tokio_listener::ListenerAddress::Path(PathBuf::from(
                 &self.address,
             ))),
-            "vsock" => tokio_listener::ListenerAddress::from_str(&format!(
-                "vsock:{}:{}",
-                self.address, self.port
-            ))
-            .map_err(anyhow::Error::msg)
-            .with_context(|| format!("invalid vsock address {}:{}", self.address, self.port)),
+            "vsock" => {
+                let port = self.port.as_deref().context("vsock port is missing")?;
+                tokio_listener::ListenerAddress::from_str(&format!("vsock:{}:{port}", self.address))
+                    .map_err(anyhow::Error::msg)
+                    .with_context(|| format!("invalid vsock address {}:{port}", self.address))
+            }
             other => bail!("unsupported listen protocol: {other}"),
         }
     }
@@ -222,7 +282,7 @@ impl TransportConfig {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct TlsConfigJson {
+struct TlsConfigFile {
     #[serde(default)]
     pub enable: bool,
 
@@ -235,19 +295,24 @@ pub struct TlsConfigJson {
     pub tls_name: Option<String>,
 }
 
-impl TlsConfigJson {
+impl TlsConfigFile {
     /// # Errors
-    /// Fails if TLS files cannot be read later by tonic.
-    pub fn to_tls_config(&self) -> Result<TlsConfig> {
+    /// Fails if an enabled TLS configuration is missing a required path.
+    fn to_tls_config(self) -> Result<TlsConfig> {
         Ok(TlsConfig {
             ca_cert_file_path: self
                 .ca_cert_path
-                .as_ref()
-                .expect("no ca_cert_file_path")
-                .clone(),
-            cert_file_path: self.cert_path.as_ref().expect("no cert_file_path").clone(),
-            key_file_path: self.key_path.as_ref().expect("no key_file_path").clone(),
-            tls_name: self.tls_name.clone(),
+                .filter(|path| !path.as_os_str().is_empty())
+                .context("TLS enabled but caCertPath is missing")?,
+            cert_file_path: self
+                .cert_path
+                .filter(|path| !path.as_os_str().is_empty())
+                .context("TLS enabled but certPath is missing")?,
+            key_file_path: self
+                .key_path
+                .filter(|path| !path.as_os_str().is_empty())
+                .context("TLS enabled but keyPath is missing")?,
+            tls_name: non_empty_string(self.tls_name),
         })
     }
 }
@@ -270,7 +335,7 @@ mod tests {
         let json = r#"{
             "identity": {"name": "vm", "type": 1, "subType": 2, "parent": "parent"},
             "network": {
-                "admin": {"transport": {"addr": "127.0.0.1", "port": "9000", "protocol": "tcp"}},
+                "admin": {"transport": {"addr": "127.0.0.1", "port": "9000", "protocol": "tcp", "name": ""}},
                 "agent": {"transport": {"addr": "127.0.0.1", "port": "9001", "protocol": "tcp"}},
                 "tls": {"enable": false}
             },
@@ -285,17 +350,27 @@ mod tests {
                 "eventProxy": {"enable": false, "events": null},
                 "socketProxy": {"enable": false, "sockets": null},
                 "policy": {"enable": false, "storePath": "", "policies": {}},
-                "update": {"enable": true, "trustedKey": "/etc/update.pub", "ukiTrustedCert": "/etc/db.crt", "target": "host"}
+                "update": {"enable": true, "signaturePath": "", "trustedKey": "/etc/update.pub", "ukiTrustedCert": "/etc/db.crt", "target": "host"}
             }
         }"#;
 
-        let config: AgentConfig = serde_json::from_str(json).expect("config should parse");
+        let file: AgentConfigFile = serde_json::from_str(json).expect("config should parse");
+        let config = AgentConfig::try_from(file).expect("config should resolve");
+        assert_eq!(config.identity.service_name, "givc-vm.service");
+        assert_eq!(config.services, ["givc-vm.service"]);
+        assert!(config.units.is_empty());
+        assert!(config.network.tls_config.is_none());
+        assert!(config.network.admin.transport.name.is_none());
+        assert!(config.capabilities.hwid.interface.is_none());
+        assert!(config.capabilities.notifier.socket.is_none());
+        assert!(config.capabilities.policy.store_path.is_none());
+        assert!(config.capabilities.update.signature_path.is_none());
         assert!(config.capabilities.event_proxy.events.is_empty());
         assert!(config.capabilities.socket_proxy.sockets.is_empty());
         assert!(config.capabilities.update.enabled);
         assert_eq!(
-            config.capabilities.update.trusted_key,
-            std::path::Path::new("/etc/update.pub")
+            config.capabilities.update.trusted_key.as_deref(),
+            Some(std::path::Path::new("/etc/update.pub"))
         );
         assert_eq!(
             config.capabilities.update.accepted_generation_file,
@@ -324,7 +399,8 @@ mod tests {
             }
         }"#;
 
-        let config: AgentConfig = serde_json::from_str(json).expect("config should parse");
+        let file: AgentConfigFile = serde_json::from_str(json).expect("config should parse");
+        let config = AgentConfig::try_from(file).expect("config should resolve");
         let event = &config.capabilities.event_proxy.events[0];
         assert!(!event.producer.enabled);
         assert!(event.consumer.enabled);
@@ -344,12 +420,13 @@ mod tests {
             "accessControl": {"enable": true, "rulesFile": "/etc/givc/agent.cedar"}
         }"#;
 
-        let config: AgentConfig = serde_json::from_str(json).expect("config should parse");
+        let file: AgentConfigFile = serde_json::from_str(json).expect("config should parse");
+        let config = AgentConfig::try_from(file).expect("config should resolve");
 
         assert!(config.access_control.enabled);
         assert_eq!(
             config.access_control.rules_file.as_deref(),
-            Some("/etc/givc/agent.cedar")
+            Some(Path::new("/etc/givc/agent.cedar"))
         );
     }
 
@@ -367,7 +444,7 @@ mod tests {
 
     #[test]
     fn tls_config_allows_missing_tls_name() {
-        let config = TlsConfigJson {
+        let config = TlsConfigFile {
             enable: true,
             ca_cert_path: Some("/etc/givc/ca-cert.pem".into()),
             cert_path: Some("/etc/givc/cert.pem".into()),
@@ -379,12 +456,69 @@ mod tests {
     }
 
     #[test]
+    fn enabled_tls_requires_paths_during_file_conversion() {
+        let file = AgentConfigFile {
+            network: NetworkConfigFile {
+                tls: TlsConfigFile {
+                    enable: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let error = AgentConfig::try_from(file).expect_err("TLS paths are required");
+        assert!(error.to_string().contains("caCertPath"));
+    }
+
+    #[test]
+    fn enabled_services_require_their_paths() {
+        let mut file = AgentConfigFile::default();
+        file.capabilities.runtime.notifier.enabled = true;
+        let error = AgentConfig::try_from(file).expect_err("notifier socket is required");
+        assert!(error.to_string().contains("socket"));
+
+        let mut file = AgentConfigFile::default();
+        file.capabilities.runtime.policy.enabled = true;
+        let error = AgentConfig::try_from(file).expect_err("policy store is required");
+        assert!(error.to_string().contains("storePath"));
+    }
+
+    #[test]
+    fn file_conversion_derives_registered_services() {
+        let file = AgentConfigFile {
+            identity: IdentityConfigFile {
+                name: "app-vm".to_owned(),
+                sub_type: 42,
+                ..Default::default()
+            },
+            capabilities: CapabilitiesConfigFile {
+                services: vec!["example.service".to_owned()],
+                vm_services: VmServicesConfig {
+                    admin_vm: Some("admin-vm.service".to_owned()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let config = AgentConfig::try_from(file).expect("config should resolve");
+        assert_eq!(config.identity.service_name, "givc-app-vm.service");
+        assert_eq!(config.units["example.service"], 42);
+        assert!(config.units.contains_key("admin-vm.service"));
+        assert_eq!(config.services.len(), 3);
+        assert!(config.services.contains(&"givc-app-vm.service".to_owned()));
+    }
+
+    #[test]
     fn parses_all_declared_listener_transports() {
         let tcp = TransportConfig {
             protocol: "tcp".to_owned(),
             address: "127.0.0.1".to_owned(),
-            port: "9001".to_owned(),
-            name: "agent".to_owned(),
+            port: Some("9001".to_owned()),
+            name: Some("agent".to_owned()),
         };
         assert_eq!(
             tcp.listen_address().unwrap(),
@@ -394,6 +528,7 @@ mod tests {
         let unix = TransportConfig {
             protocol: "unix".to_owned(),
             address: "/run/givc/agent.sock".to_owned(),
+            port: None,
             ..tcp.clone()
         };
         assert_eq!(
@@ -404,7 +539,7 @@ mod tests {
         let vsock = TransportConfig {
             protocol: "vsock".to_owned(),
             address: "2".to_owned(),
-            port: "9001".to_owned(),
+            port: Some("9001".to_owned()),
             ..tcp
         };
         assert_eq!(
@@ -415,32 +550,45 @@ mod tests {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct AccessControlConfig {
     #[serde(rename = "enable")]
     pub enabled: bool,
 
-    #[serde(rename = "rulesFile")]
-    pub rules_file: Option<String>,
+    pub rules_file: Option<PathBuf>,
 }
 
 impl AccessControlConfig {
     fn validate(&self) -> Result<()> {
-        if self.enabled && self.rules_file.as_deref().is_none_or(str::is_empty) {
+        if self.enabled
+            && self
+                .rules_file
+                .as_deref()
+                .is_none_or(|path| path.as_os_str().is_empty())
+        {
             bail!("access control is enabled, but rulesFile is missing");
         }
         Ok(())
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
-pub struct CapabilitiesConfig {
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct CapabilitiesConfigFile {
     #[serde(default)]
     #[serde(deserialize_with = "null_to_default")]
-    pub services: Vec<String>,
+    services: Vec<String>,
 
-    #[serde(rename = "vmServices", default)]
-    pub vm_services: VmServicesConfig,
+    #[serde(default)]
+    vm_services: VmServicesConfig,
 
+    #[serde(flatten)]
+    runtime: CapabilitiesConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CapabilitiesConfig {
     #[serde(default)]
     #[serde(deserialize_with = "null_to_default")]
     pub applications: Vec<ApplicationManifest>,
@@ -460,10 +608,10 @@ pub struct CapabilitiesConfig {
     #[serde(default)]
     pub notifier: NotifierConfig,
 
-    #[serde(rename = "eventProxy", default)]
+    #[serde(default)]
     pub event_proxy: EventProxyConfig,
 
-    #[serde(rename = "socketProxy", default)]
+    #[serde(default)]
     pub socket_proxy: SocketProxyConfig,
 
     #[serde(default)]
@@ -471,21 +619,18 @@ pub struct CapabilitiesConfig {
 
     #[serde(default)]
     pub update: UpdateConfig,
-
-    #[serde(skip, default)]
-    pub units: HashMap<String, u32>,
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
-pub struct VmServicesConfig {
-    #[serde(rename = "adminVm", default)]
-    pub admin_vm: String,
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct VmServicesConfig {
+    pub admin_vm: Option<String>,
 
     #[serde(rename = "systemVms", default)]
     #[serde(deserialize_with = "null_to_default")]
     pub sys_vms: Vec<String>,
 
-    #[serde(rename = "appVms", default)]
+    #[serde(default)]
     #[serde(deserialize_with = "null_to_default")]
     pub app_vms: Vec<String>,
 }
@@ -504,31 +649,13 @@ pub struct ApplicationManifest {
 
     #[serde(default)]
     #[serde(deserialize_with = "null_to_default")]
-    pub directories: Vec<String>,
+    pub directories: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct ToggleConfig {
     #[serde(rename = "enable", default)]
     pub enabled: bool,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-pub struct HwidConfig {
-    #[serde(rename = "enable", default)]
-    pub enabled: bool,
-
-    #[serde(default)]
-    pub interface: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-pub struct NotifierConfig {
-    #[serde(rename = "enable", default)]
-    pub enabled: bool,
-
-    #[serde(default)]
-    pub socket: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -552,8 +679,7 @@ pub struct EventConfig {
     #[serde(default)]
     pub consumer: ConsumerConfig,
 
-    #[serde(default)]
-    pub device: String,
+    pub device: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -563,11 +689,11 @@ pub struct ProducerConfig {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct ConsumerConfig {
     #[serde(rename = "enable", default)]
     pub enabled: bool,
 
-    #[serde(rename = "permittedSource", default)]
     pub permitted_source: Option<String>,
 }
 
@@ -576,8 +702,7 @@ pub struct SocketProxyConfig {
     #[serde(rename = "enable", default)]
     pub enabled: bool,
 
-    #[serde(default)]
-    #[serde(deserialize_with = "null_to_default")]
+    #[serde(default, deserialize_with = "null_to_default")]
     pub sockets: Vec<ProxyConfig>,
 }
 
@@ -586,47 +711,9 @@ pub struct ProxyConfig {
     #[serde(default)]
     pub transport: TransportConfig,
 
-    #[serde(rename = "server", default)]
+    #[serde(default)]
     pub server: bool,
 
     #[serde(default)]
-    pub socket: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-pub struct PolicyConfig {
-    #[serde(rename = "enable", default)]
-    pub enabled: bool,
-
-    #[serde(rename = "storePath", default)]
-    pub store_path: String,
-
-    #[serde(default)]
-    pub policies: HashMap<String, String>,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-pub struct UpdateConfig {
-    #[serde(rename = "enable", default)]
-    pub enabled: bool,
-
-    pub signature_path: PathBuf,
-
-    pub trusted_key: PathBuf,
-
-    pub uki_trusted_cert: PathBuf,
-
-    #[serde(default)]
-    pub target: String,
-
-    #[serde(
-        rename = "acceptedGenerationFile",
-        default = "default_accepted_generation_file"
-    )]
-    pub accepted_generation_file: PathBuf,
-}
-
-fn default_accepted_generation_file() -> PathBuf {
-    "/persist/common/ota/accepted-generation".into()
+    pub socket: PathBuf,
 }

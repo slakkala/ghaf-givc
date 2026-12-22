@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
@@ -36,13 +36,13 @@ const SOCKET_PROXY_MAX_RETRIES: usize = 10;
 #[derive(Debug)]
 pub struct SocketProxyController {
     run_as_server: bool,
-    socket: String,
+    socket: PathBuf,
     listener: Option<UnixListener>,
 }
 
 impl SocketProxyController {
     async fn new(
-        socket: String,
+        socket: PathBuf,
         run_as_server: bool,
         mut shutdown: crate::runtime::AgentShutdown,
     ) -> Result<Self> {
@@ -54,7 +54,7 @@ impl SocketProxyController {
             None
         } else {
             let listener = UnixListener::bind(&socket)
-                .with_context(|| format!("unable to listen on unix socket {socket}"))?;
+                .with_context(|| format!("unable to listen on unix socket {}", socket.display()))?;
             Some(listener)
         };
 
@@ -64,7 +64,7 @@ impl SocketProxyController {
                 () = tokio::time::sleep(std::time::Duration::from_millis(500)) => {},
             }
         }
-        set_socket_permissions(Path::new(&socket))?;
+        set_socket_permissions(&socket)?;
 
         Ok(Self {
             run_as_server,
@@ -76,7 +76,7 @@ impl SocketProxyController {
     async fn dial(&self) -> Result<UnixStream> {
         UnixStream::connect(&self.socket)
             .await
-            .with_context(|| format!("unable to dial unix socket {}", self.socket))
+            .with_context(|| format!("unable to dial unix socket {}", self.socket.display()))
     }
 
     async fn accept(&self) -> Result<UnixStream> {
@@ -109,7 +109,7 @@ pub struct SocketProxyService {
 
 impl SocketProxyService {
     async fn new(
-        socket: String,
+        socket: PathBuf,
         run_as_server: bool,
         shutdown: crate::runtime::AgentShutdown,
     ) -> Result<Self> {
@@ -359,7 +359,7 @@ async fn start_socket_proxy_service(
             .map(crate::runtime::tls_acceptor)
             .transpose()?;
         return Ok(tokio::spawn(async move {
-            info!(addr = ?listen_addr, socket = %proxy.socket, "socket-proxy: server starting");
+            info!(addr = ?listen_addr, socket = %proxy.socket.display(), "socket-proxy: server starting");
             let server = server.add_service(grpc_service).add_service(reflection);
             let result = if let Some(acceptor) = tls_acceptor {
                 server
@@ -381,7 +381,7 @@ async fn start_socket_proxy_service(
 
     let endpoint = socket_proxy_endpoint_config(config, &proxy)?;
     Ok(tokio::spawn(async move {
-        info!(socket = %proxy.socket, "socket-proxy: client starting");
+        info!(socket = %proxy.socket.display(), "socket-proxy: client starting");
         if let Err(err) = run_socket_proxy_client(socket_service, endpoint, shutdown).await {
             error!(error = %err, "socket-proxy: client failed");
         }
@@ -493,15 +493,18 @@ fn socket_proxy_endpoint_config(
     let transport = proxy.transport.clone();
     let mut tls = config.network.tls_config.clone();
     if let Some(tls_config) = tls.as_mut() {
-        tls_config.tls_name = Some(transport.name.clone());
+        tls_config.tls_name = transport.name.clone().filter(|name| !name.is_empty());
     }
-    let address =
-        EndpointAddress::from_protocol(transport.protocol, transport.address, transport.port)?;
+    let address = EndpointAddress::from_protocol(
+        transport.protocol,
+        transport.address,
+        transport.port.as_deref().unwrap_or_default(),
+    )?;
 
     Ok(EndpointConfig {
         transport: givc_common::types::TransportConfig {
             address,
-            tls_name: transport.name,
+            tls_name: transport.name.unwrap_or_default(),
         },
         tls,
     })
@@ -590,11 +593,11 @@ mod tests {
             transport: crate::config::TransportConfig {
                 protocol: "tcp".to_owned(),
                 address: "192.0.2.10".to_owned(),
-                port: "9010".to_owned(),
+                port: Some("9010".to_owned()),
                 ..Default::default()
             },
             server: true,
-            socket: "unused".to_owned(),
+            socket: "unused".into(),
         };
 
         let listener = socket_proxy_listener_address(&config, &proxy).unwrap();
@@ -650,11 +653,11 @@ mod tests {
             transport: crate::config::TransportConfig {
                 protocol: "tcp".to_owned(),
                 address: "192.0.2.10".to_owned(),
-                port: "9013".to_owned(),
-                name: "app-vm".to_owned(),
+                port: Some("9013".to_owned()),
+                name: Some("app-vm".to_owned()),
             },
             server: false,
-            socket: "unused".to_owned(),
+            socket: "unused".into(),
         };
 
         let endpoint = socket_proxy_endpoint_config(&config, &proxy).unwrap();
@@ -691,9 +694,10 @@ mod tests {
         });
 
         let (_remote_trigger, remote_shutdown) = crate::runtime::AgentShutdown::channel();
-        let remote_service = SocketProxyService::new(backend_path.clone(), true, remote_shutdown)
-            .await
-            .expect("service");
+        let remote_service =
+            SocketProxyService::new(backend_path.clone().into(), true, remote_shutdown)
+                .await
+                .expect("service");
         let remote_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("gRPC listener");
@@ -706,9 +710,10 @@ mod tests {
         });
 
         let (_proxy_trigger, proxy_shutdown) = crate::runtime::AgentShutdown::channel();
-        let proxy_service = SocketProxyService::new(proxy_path.clone(), false, proxy_shutdown)
-            .await
-            .expect("proxy");
+        let proxy_service =
+            SocketProxyService::new(proxy_path.clone().into(), false, proxy_shutdown)
+                .await
+                .expect("proxy");
         let endpoint = EndpointConfig {
             transport: givc_common::types::TransportConfig {
                 address: EndpointAddress::Tcp {
@@ -765,7 +770,7 @@ mod tests {
         let port = listener.local_addr().expect("remote address").port();
         drop(listener);
         let (trigger, shutdown) = crate::runtime::AgentShutdown::channel();
-        let service = SocketProxyService::new(socket_path.clone(), false, shutdown.clone())
+        let service = SocketProxyService::new(socket_path.clone().into(), false, shutdown.clone())
             .await
             .expect("proxy service");
         let endpoint = EndpointConfig {
@@ -803,17 +808,17 @@ mod tests {
                     ..Default::default()
                 },
                 server: false,
-                socket: bad_path.clone(),
+                socket: bad_path.clone().into(),
             },
             ProxyConfig {
                 transport: crate::config::TransportConfig {
                     protocol: "tcp".to_owned(),
                     address: "127.0.0.1".to_owned(),
-                    port: "1".to_owned(),
-                    name: String::new(),
+                    port: Some("1".to_owned()),
+                    name: None,
                 },
                 server: false,
-                socket: good_path.clone(),
+                socket: good_path.clone().into(),
             },
         ];
         let (trigger, shutdown) = crate::runtime::AgentShutdown::channel();

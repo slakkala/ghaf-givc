@@ -13,6 +13,13 @@ use tracing::warn;
 
 pub use pb::notify::user_notification_service_server::UserNotificationServiceServer;
 
+#[derive(Debug, Clone, serde::Deserialize, Default)]
+pub struct NotifierConfig {
+    #[serde(rename = "enable", default)]
+    pub enabled: bool,
+    pub socket: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UserNotifierServer {
     socket_dir: PathBuf,
@@ -20,8 +27,14 @@ pub struct UserNotifierServer {
 
 impl UserNotifierServer {
     #[must_use]
-    pub fn new(socket_dir: PathBuf) -> Self {
-        Self { socket_dir }
+    /// # Errors
+    /// Fails if the socket directory is missing.
+    pub fn new(config: NotifierConfig) -> Result<Self> {
+        let socket_dir = config
+            .socket
+            .filter(|path| !path.as_os_str().is_empty())
+            .context("notifier socket directory is missing")?;
+        Ok(Self { socket_dir })
     }
 
     async fn broadcast_notification(&self, json_message: &[u8]) -> Result<()> {
@@ -88,6 +101,11 @@ async fn send_message_to_socket(socket_path: &Path, data: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_socket_directory_is_rejected() {
+        assert!(UserNotifierServer::new(NotifierConfig::default()).is_err());
+    }
     use std::fs;
     use tokio::io::AsyncReadExt;
     use tokio::net::UnixListener;
@@ -144,7 +162,11 @@ mod tests {
             buf
         });
 
-        let server = UserNotifierServer::new(base.clone());
+        let server = UserNotifierServer::new(NotifierConfig {
+            socket: Some(base.clone()),
+            ..Default::default()
+        })
+        .unwrap();
         server
             .broadcast_notification(br#"{"event":"x"}"#)
             .await

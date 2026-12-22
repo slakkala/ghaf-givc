@@ -497,7 +497,7 @@ fn file_paths_match_go_allowlist_and_reject_sibling_directory_escape() {
     let repeated_separator = repeated_separator.replacen('/', "//", 1);
     let malformed_parent = allowed.join(".. ").join("file.txt");
     let allowed_file = accepted[0].to_string_lossy().into_owned();
-    for directories in [vec!["tmp".to_owned()], vec![], vec!["/etc".to_owned()]] {
+    for directories in [vec!["tmp".into()], vec![], vec!["/etc".into()]] {
         let manager = ServiceManager::new(
             vec![],
             vec![ApplicationManifest {
@@ -523,7 +523,7 @@ fn file_paths_match_go_allowlist_and_reject_sibling_directory_escape() {
             name: "test-app".to_owned(),
             command: "app".to_owned(),
             args: vec!["file".to_owned()],
-            directories: vec![allowed.to_string_lossy().into_owned()],
+            directories: vec![allowed.clone()],
         }],
         FakeBackend::default(),
     );
@@ -572,7 +572,7 @@ fn resolve_application_request_validates_file_args() {
             name: "test-app".to_owned(),
             command: "cat".to_owned(),
             args: vec!["file".to_owned()],
-            directories: vec!["/tmp".to_owned()],
+            directories: vec!["/tmp".into()],
         }],
         backend,
     );
