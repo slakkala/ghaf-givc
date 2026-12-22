@@ -140,7 +140,7 @@ impl TryFrom<AgentConfigFile> for AgentConfig {
         }));
 
         let tls_config = if network.tls.enable {
-            Some(network.tls.to_tls_config()?)
+            Some(network.tls.into_tls_config()?)
         } else {
             None
         };
@@ -298,7 +298,7 @@ struct TlsConfigFile {
 impl TlsConfigFile {
     /// # Errors
     /// Fails if an enabled TLS configuration is missing a required path.
-    fn to_tls_config(self) -> Result<TlsConfig> {
+    fn into_tls_config(self) -> Result<TlsConfig> {
         Ok(TlsConfig {
             ca_cert_file_path: self
                 .ca_cert_path
@@ -452,7 +452,7 @@ mod tests {
             tls_name: None,
         };
 
-        assert_eq!(config.to_tls_config().unwrap().tls_name, None);
+        assert_eq!(config.into_tls_config().unwrap().tls_name, None);
     }
 
     #[test]

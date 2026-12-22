@@ -26,7 +26,6 @@ pub struct UserNotifierServer {
 }
 
 impl UserNotifierServer {
-    #[must_use]
     /// # Errors
     /// Fails if the socket directory is missing.
     pub fn new(config: NotifierConfig) -> Result<Self> {

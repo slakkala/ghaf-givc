@@ -45,7 +45,6 @@ pub struct PolicyAdminServer {
 }
 
 impl PolicyAdminServer {
-    #[must_use]
     /// # Errors
     /// Fails if the policy store path is missing.
     pub fn new(config: PolicyConfig) -> Result<Self> {
