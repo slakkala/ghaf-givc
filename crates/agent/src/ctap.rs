@@ -32,7 +32,11 @@ impl CtapService {
     }
 }
 
-async fn run_helper(program: &Path, args: &[String], payload: &[u8]) -> Result<Vec<u8>, Status> {
+async fn run_helper<S, I>(program: &Path, args: I, payload: &[u8]) -> Result<Vec<u8>, Status>
+where
+    S: AsRef<std::ffi::OsStr>,
+    I: IntoIterator<Item = S>,
+{
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped());
 
@@ -117,7 +121,7 @@ mod tests {
     async fn helper_roundtrips_empty_payload() {
         let helper = TestHelper::new("#!/bin/sh\ncat\n");
 
-        let output = run_helper(helper.path(), &[], &[])
+        let output = run_helper(helper.path(), &[""; 0], &[])
             .await
             .expect("helper output");
 
@@ -129,7 +133,7 @@ mod tests {
         let helper = TestHelper::new("#!/bin/sh\ncat\n");
         let payload = vec![b'x'; 1024 * 1024];
 
-        let output = run_helper(helper.path(), &[], &payload)
+        let output = run_helper(helper.path(), &[""; 0], &payload)
             .await
             .expect("helper output");
 
@@ -140,7 +144,7 @@ mod tests {
     async fn helper_stdout_survives_nonzero_exit() {
         let helper = TestHelper::new("#!/bin/sh\nprintf 'helper output'\nexit 17\n");
 
-        let output = run_helper(helper.path(), &[], &[])
+        let output = run_helper(helper.path(), &[""; 0], &[])
             .await
             .expect("helper stdout should be returned");
 
