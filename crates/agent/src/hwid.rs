@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use givc_common::pb;
@@ -12,26 +12,26 @@ pub use pb::hwid::hwid_service_server::HwidServiceServer;
 
 #[derive(Debug, Clone)]
 pub struct HwIdServer {
-    iface: String,
+    iface: Option<String>,
 }
 
 impl HwIdServer {
     #[must_use]
-    pub fn new(iface: String) -> Self {
+    pub fn new(iface: Option<String>) -> Self {
         Self { iface }
     }
 
     /// # Errors
     /// Fails if the interface does not exist, is down, or cannot read its MAC address.
     pub fn get_identifier(&self) -> Result<String> {
-        let iface = select_interface(self.iface.clone())?;
+        let iface = select_interface(self.iface.as_deref())?;
 
-        let operstate = read_trimmed(format!("/sys/class/net/{iface}/operstate"))?;
+        let operstate = read_trimmed(iface.join("operstate"))?;
         if operstate != "up" {
             bail!("interface is down, could report unreliable information")
         }
 
-        let hwaddr = read_trimmed(format!("/sys/class/net/{iface}/address"))?;
+        let hwaddr = read_trimmed(iface.join("address"))?;
         Ok(hwaddr)
     }
 }
@@ -42,18 +42,20 @@ impl pb::hwid::hwid_service_server::HwidService for HwIdServer {
         &self,
         _request: Request<pb::hwid::HwIdRequest>,
     ) -> Result<Response<pb::hwid::HwIdResponse>, Status> {
-        let identifier = self.get_identifier().map_err(map_err)?;
+        let identifier = self
+            .get_identifier()
+            .map_err(|err| Status::internal(format!("cannot get hardware id: {err}")))?;
         Ok(Response::new(pb::hwid::HwIdResponse { identifier }))
     }
 }
 
-fn select_interface(iface: String) -> Result<String> {
+fn select_interface(iface: Option<&str>) -> Result<PathBuf> {
     select_interface_from("/sys/class/net", iface)
 }
 
-fn select_interface_from(net_path: &str, iface: String) -> Result<String> {
-    if !iface.is_empty() {
-        return Ok(iface);
+fn select_interface_from(net_path: &str, iface: Option<&str>) -> Result<PathBuf> {
+    if let Some(iface) = iface {
+        return Ok(Path::new(net_path).join(iface));
     }
 
     for prefix in ["wl", "en"] {
@@ -65,13 +67,16 @@ fn select_interface_from(net_path: &str, iface: String) -> Result<String> {
     bail!("could not find wireless or ethernet device")
 }
 
-fn find_interface_at(net_path: &str, prefix: &str) -> Result<Option<String>> {
+fn find_interface_at(net_path: &str, prefix: &str) -> Result<Option<PathBuf>> {
     let entries = fs::read_dir(net_path).context("error querying network device name")?;
     for entry in entries {
         let entry = entry.context("error querying network device name")?;
-        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+
         if name.starts_with(prefix) {
-            return Ok(Some(name));
+            return Ok(Some(Path::new(net_path).join(name)));
         }
     }
     Ok(None)
@@ -81,25 +86,23 @@ fn read_trimmed(path: impl AsRef<Path>) -> Result<String> {
     Ok(fs::read_to_string(path)?.trim().to_owned())
 }
 
-fn map_err(err: anyhow::Error) -> Status {
-    // Add hardware-ID context while keeping the error internal.
-    Status::internal(format!("cannot get hardware id: {err}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn prefer_explicit_iface() {
-        assert_eq!(select_interface("eth0".to_owned()).unwrap(), "eth0");
+        assert_eq!(
+            select_interface(Some("eth0")).unwrap(),
+            Path::new("/sys/class/net/eth0")
+        );
     }
 
     #[test]
     fn automatic_interface_is_not_selected_at_construction() {
-        let server = HwIdServer::new(String::new());
+        let server = HwIdServer::new(None);
 
-        assert!(server.iface.is_empty());
+        assert!(server.iface.is_none());
     }
 
     #[test]
@@ -107,7 +110,7 @@ mod tests {
         let empty_net = std::env::temp_dir().join(format!("givc-no-nic-{}", std::process::id()));
         let _ = fs::remove_dir_all(&empty_net);
         fs::create_dir(&empty_net).unwrap();
-        let error = select_interface_from(empty_net.to_str().unwrap(), String::new())
+        let error = select_interface_from(empty_net.to_str().unwrap(), None)
             .unwrap_err()
             .to_string();
         fs::remove_dir_all(empty_net).unwrap();
@@ -120,12 +123,13 @@ mod tests {
         let _ = fs::remove_dir_all(&net);
         fs::create_dir(&net).unwrap();
 
-        assert!(select_interface_from(net.to_str().unwrap(), String::new()).is_err());
+        assert!(select_interface_from(net.to_str().unwrap(), None).is_err());
 
-        fs::create_dir(net.join("en-test")).unwrap();
+        let dir = net.join("en-test");
+        fs::create_dir(&dir).unwrap();
         assert_eq!(
-            select_interface_from(net.to_str().unwrap(), String::new()).unwrap(),
-            "en-test"
+            select_interface_from(net.to_str().unwrap(), None).unwrap(),
+            dir,
         );
 
         fs::remove_dir_all(net).unwrap();

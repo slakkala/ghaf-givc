@@ -299,7 +299,8 @@ impl AgentRuntime {
             let hwid_service: Option<HwidServiceServer<_>> =
                 if self.config.capabilities.hwid.enabled {
                     Some(HwidServiceServer::new(HwIdServer::new(
-                        self.config.capabilities.hwid.interface.clone(),
+                        Some(self.config.capabilities.hwid.interface.clone())
+                            .filter(|i| !i.is_empty()),
                     )))
                 } else {
                     None
