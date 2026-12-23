@@ -231,61 +231,7 @@ pub(super) async fn receive(
         tokio::spawn(async move { drain_diagnostic(stderr, diagnostic).await })
     });
 
-    let transfer: Result<u64, Status> = async {
-        let mut idle_deadline = tokio::time::Instant::now() + LOCAL_RECEIVE_IDLE;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| Status::internal("local receive stdin was not piped"))?;
-        let mut metadata_json = serde_json::to_vec(&metadata)
-            .map_err(|error| Status::internal(format!("encoding local metadata: {error}")))?;
-        metadata_json.push(b'\n');
-        stdin
-            .write_all(&metadata_json)
-            .await
-            .map_err(|error| Status::internal(format!("writing local metadata: {error}")))?;
-        timeout_at(idle_deadline, send_receive_progress(&tx, 0))
-            .await
-            .map_err(|_| Status::deadline_exceeded("local upload idle timeout"))??;
-
-        let mut received = 0_u64;
-        let mut finished = false;
-        loop {
-            let message = timeout_at(idle_deadline, stream.message())
-                .await
-                .map_err(|_| Status::deadline_exceeded("local upload idle timeout"))??;
-            let Some(message) = message else {
-                if finished {
-                    break;
-                }
-                return Err(Status::invalid_argument("upload ended without completion"));
-            };
-            if finished {
-                return Err(Status::invalid_argument(
-                    "local update chunk received after finish",
-                ));
-            }
-            if !message.id.is_empty() {
-                return Err(Status::invalid_argument("invalid local update chunk"));
-            }
-            let chunk = validate_receive_chunk(message, finished)?;
-            if let Some(data) = chunk.data {
-                timeout_at(idle_deadline, stdin.write_all(&data))
-                    .await
-                    .map_err(|_| Status::deadline_exceeded("local upload idle timeout"))?
-                    .map_err(|error| Status::internal(format!("receiving bundle: {error}")))?;
-                received += data.len() as u64;
-                idle_deadline = tokio::time::Instant::now() + LOCAL_RECEIVE_IDLE;
-                timeout_at(idle_deadline, send_receive_progress(&tx, received))
-                    .await
-                    .map_err(|_| Status::deadline_exceeded("local upload idle timeout"))??;
-            } else {
-                finished = chunk.finished;
-            }
-        }
-        Ok(received)
-    }
-    .await;
+    let transfer = transfer_receive(&mut stream, &metadata, &mut child, &tx).await;
 
     let received = match transfer {
         Ok(received) => received,
@@ -322,6 +268,66 @@ pub(super) async fn receive(
     .await
     .map_err(|_| Status::cancelled("local upload receiver disconnected"))?;
     Ok(())
+}
+
+async fn transfer_receive(
+    stream: &mut Streaming<LocalReceiveRequest>,
+    metadata: &LocalMetadata,
+    child: &mut tokio::process::Child,
+    tx: &mpsc::Sender<Result<LocalImportResponse, Status>>,
+) -> Result<u64, Status> {
+    let mut idle_deadline = tokio::time::Instant::now() + LOCAL_RECEIVE_IDLE;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| Status::internal("local receive stdin was not piped"))?;
+    let mut metadata_json = serde_json::to_vec(metadata)
+        .map_err(|error| Status::internal(format!("encoding local metadata: {error}")))?;
+    metadata_json.push(b'\n');
+    stdin
+        .write_all(&metadata_json)
+        .await
+        .map_err(|error| Status::internal(format!("writing local metadata: {error}")))?;
+    timeout_at(idle_deadline, send_receive_progress(tx, 0))
+        .await
+        .map_err(|_| Status::deadline_exceeded("local upload idle timeout"))??;
+
+    let mut received = 0_u64;
+    let mut finished = false;
+    loop {
+        let message = timeout_at(idle_deadline, stream.message())
+            .await
+            .map_err(|_| Status::deadline_exceeded("local upload idle timeout"))??;
+        let Some(message) = message else {
+            if finished {
+                break;
+            }
+            return Err(Status::invalid_argument("upload ended without completion"));
+        };
+        if finished {
+            return Err(Status::invalid_argument(
+                "local update chunk received after finish",
+            ));
+        }
+        if !message.id.is_empty() {
+            return Err(Status::invalid_argument("invalid local update chunk"));
+        }
+        let chunk = validate_receive_chunk(message, finished)?;
+        if let Some(data) = chunk.data {
+            timeout_at(idle_deadline, stdin.write_all(&data))
+                .await
+                .map_err(|_| Status::deadline_exceeded("local upload idle timeout"))?
+                .map_err(|error| Status::internal(format!("receiving bundle: {error}")))?;
+            received += data.len() as u64;
+            idle_deadline = tokio::time::Instant::now() + LOCAL_RECEIVE_IDLE;
+            timeout_at(idle_deadline, send_receive_progress(tx, received))
+                .await
+                .map_err(|_| Status::deadline_exceeded("local upload idle timeout"))??;
+        } else {
+            finished = chunk.finished;
+        }
+    }
+    Ok(received)
 }
 
 async fn next_receive_message(
