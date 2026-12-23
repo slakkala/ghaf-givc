@@ -121,6 +121,6 @@ where
         check_trailers(response).await?;
         ready.context("host did not accept the bundle")
     };
-    let (_, candidate) = tokio::try_join!(upload, feedback)?;
+    let ((), candidate) = tokio::try_join!(upload, feedback)?;
     Ok(candidate)
 }

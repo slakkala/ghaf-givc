@@ -23,7 +23,7 @@ pub const SHARED: &str = "/persist/sysupdate/local";
 
 // Bound abandoned uploads even when the GUI loses the opaque candidate ID.
 const MAX_IMPORTS: usize = 2;
-const IMPORT_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+const IMPORT_LIFETIME: Duration = Duration::from_hours(24);
 
 fn import_lock(root: &Path, id: &str) -> anyhow::Result<crate::lock::UpdateLock> {
     crate::lock::UpdateLock::acquire(root.join(format!("import-{id}.lock")), "local-import")
