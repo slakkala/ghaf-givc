@@ -167,8 +167,7 @@ pub mod auth {
             Some(ListenerConnectInfo::Tcp(addr)) => {
                 return addr
                     .remote_addr()
-                    .map(|addr| PeerTransport::Tcp(addr.ip()))
-                    .unwrap_or(PeerTransport::Missing);
+                    .map_or(PeerTransport::Missing, |addr| PeerTransport::Tcp(addr.ip()));
             }
             Some(_) => return PeerTransport::NonTcp,
             None => (),
@@ -176,13 +175,11 @@ pub mod auth {
 
         req.extensions()
             .get::<TlsConnectInfo<TcpConnectInfo>>()
-            .map(|info| {
+            .map_or(PeerTransport::Missing, |info| {
                 info.get_ref()
                     .remote_addr()
-                    .map(|addr| PeerTransport::Tcp(addr.ip()))
-                    .unwrap_or(PeerTransport::Missing)
+                    .map_or(PeerTransport::Missing, |addr| PeerTransport::Tcp(addr.ip()))
             })
-            .unwrap_or(PeerTransport::Missing)
     }
 
     #[tonic::async_trait]

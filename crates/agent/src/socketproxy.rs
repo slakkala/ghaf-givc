@@ -320,7 +320,7 @@ pub(crate) async fn start_socket_proxy_services(
         match start_socket_proxy_service(config, proxy.clone(), shutdown.clone()).await {
             Ok(worker) => workers.push(worker),
             Err(err) => {
-                error!(error = %err, "socket-proxy: unable to start configured proxy; continuing")
+                error!(error = %err, "socket-proxy: unable to start configured proxy; continuing");
             }
         }
     }

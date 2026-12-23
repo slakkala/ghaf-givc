@@ -274,7 +274,7 @@ where
             .iter()
             .find(|arg| !validate_application_arg(arg, app))
         {
-            bail!("invalid application argument: {}", arg);
+            bail!("invalid application argument: {arg}");
         }
 
         let command = app
@@ -302,16 +302,12 @@ where
             .list_units_by_patterns(states, patterns)
             .await?;
 
-        let idx = if plan
-            .command
-            .first()
-            .is_some_and(|cmd| cmd.contains("waypipe"))
-            && plan.command.len() > 1
-        {
-            1
-        } else {
-            0
-        };
+        let idx = usize::from(
+            plan.command
+                .first()
+                .is_some_and(|cmd| cmd.contains("waypipe"))
+                && plan.command.len() > 1,
+        );
 
         Ok(running_units
             .into_iter()
@@ -344,19 +340,18 @@ where
                 .list_units_by_names(vec![service_name.clone()])
                 .await?;
             let Some(status) = units.into_iter().next() else {
-                return Ok(merge_candidate
-                    .map(|unit| unit.snapshot)
-                    .unwrap_or(synthetic_dead));
+                return Ok(merge_candidate.map_or(synthetic_dead, |unit| unit.snapshot));
             };
 
             match status.active_state.as_str() {
                 "inactive" => {
-                    return Ok(merge_candidate
-                        .map(|unit| unit.snapshot)
-                        .unwrap_or_else(|| Snapshot {
+                    return Ok(merge_candidate.map_or_else(
+                        || Snapshot {
                             freezer_state: String::new(),
                             ..synthetic_dead
-                        }));
+                        },
+                        |unit| unit.snapshot,
+                    ));
                 }
                 "failed" => bail!("application started but failed: {service_name}"),
                 _ => {
@@ -947,7 +942,7 @@ impl SystemdBackend for ZbusBackend {
     }
 
     async fn kill_unit(&self, name: String, who: String, signal: i32) -> Result<()> {
-        let _ = self.manager().await?.kill_unit(name, who, signal).await?;
+        let () = self.manager().await?.kill_unit(name, who, signal).await?;
         Ok(())
     }
 

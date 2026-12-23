@@ -317,13 +317,13 @@ impl TlsConfigFile {
     }
 }
 
-fn null_to_default<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+fn null_to_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::Deserialize<'de>,
     T: Default,
 {
-    Option::<Vec<T>>::deserialize(deserializer).map(|value| value.unwrap_or_default())
+    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
 #[cfg(test)]

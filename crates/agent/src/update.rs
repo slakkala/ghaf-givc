@@ -272,7 +272,7 @@ fn registry_prefix(insecure: bool, credentials: Option<&RegistryCredentials>) ->
     if let Some(credentials) = credentials {
         match &credentials.auth {
             Some(update::registry_credentials::Auth::Basic(auth)) => {
-                args.extend(["--username", &auth.username, "--password", &auth.password])
+                args.extend(["--username", &auth.username, "--password", &auth.password]);
             }
             Some(update::registry_credentials::Auth::Bearer(auth)) => {
                 args.extend(["--token", &auth.token]);

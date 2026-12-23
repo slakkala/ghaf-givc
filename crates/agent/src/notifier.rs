@@ -47,8 +47,8 @@ impl UserNotifierServer {
             }
 
             if let Err(e) = send_message_to_socket(&entry.path(), json_message).await {
-                warn!("error sending message to socket {e}")
-            };
+                warn!("error sending message to socket {e}");
+            }
         }
 
         Ok(())

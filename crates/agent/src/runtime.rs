@@ -159,23 +159,18 @@ async fn drain_workers_until(
         .iter()
         .map(tokio::task::JoinHandle::abort_handle)
         .collect::<Vec<_>>();
-    match tokio::time::timeout_at(deadline, futures_util::future::join_all(workers.iter_mut()))
-        .await
+    if let Ok(results) =
+        tokio::time::timeout_at(deadline, futures_util::future::join_all(workers.iter_mut())).await
     {
-        Ok(results) => {
-            for result in results {
-                if let Err(err) = result {
-                    warn!(error = %err, "proxy worker failed during shutdown");
-                }
-            }
-            false
+        for error in results.into_iter().filter_map(Result::err) {
+            warn!(%error, "proxy worker failed during shutdown");
         }
-        Err(_) => {
-            for worker in abort_handles {
-                worker.abort();
-            }
-            true
+        false
+    } else {
+        for worker in abort_handles {
+            worker.abort();
         }
+        true
     }
 }
 
@@ -388,15 +383,12 @@ where
 {
     tokio::pin!(serve);
     tokio::select! {
-        result = &mut serve => result.map_err(Into::into),
+        result = &mut serve => Ok(result?),
         () = shutdown.cancelled() => {
             let deadline = shutdown.deadline().unwrap_or_else(tokio::time::Instant::now);
-            match tokio::time::timeout_at(deadline, &mut serve).await {
-                Ok(result) => result.map_err(Into::into),
-                Err(_) => {
-                    warn!("main gRPC server exceeded graceful-shutdown deadline; forcing stop");
-                    Ok(())
-                }
+            if let Ok(result) = tokio::time::timeout_at(deadline, &mut serve).await { Ok(result?) } else {
+                warn!("main gRPC server exceeded graceful-shutdown deadline; forcing stop");
+                Ok(())
             }
         }
     }
