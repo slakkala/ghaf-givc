@@ -391,7 +391,7 @@ impl UpdateSub {
         match self {
             UpdateSub::Discard { candidate } => admin.discard_local_candidate(candidate).await?,
             UpdateSub::Status { candidate } => {
-                println!("{}", admin.local_candidate_status(candidate).await?)
+                println!("{}", admin.local_candidate_status(candidate).await?);
             }
             UpdateSub::Import { manifest, as_json } => {
                 let candidate = admin

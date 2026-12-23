@@ -83,7 +83,7 @@ impl Registry {
                 self.send_event(Event::UnitShutdown(entry.into()));
                 Ok(())
             }
-            None => Err(anyhow!("Can't deregister entry {name}, it not registered",)),
+            None => Err(anyhow!("Can't deregister entry {name}, it not registered")),
         }
     }
 

@@ -204,7 +204,7 @@ async fn transfer(
         .await?;
     let candidate = tokio::select! {
         response = host.accept_local_import(pb::LocalCandidateRequest { id: candidate.id.clone() }) => response?.into_inner(),
-        _ = output.closed() => anyhow::bail!("local import cancelled"),
+        () = output.closed() => anyhow::bail!("local import cancelled"),
     };
     output
         .send(Ok(pb::LocalImportResponse {
