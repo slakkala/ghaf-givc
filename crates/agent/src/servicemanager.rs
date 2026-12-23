@@ -40,6 +40,23 @@ pub struct RunningUnit {
     pub exec_start: String,
 }
 
+#[derive(Debug, thiserror::Error)]
+enum ServiceStatusError {
+    #[error("unit is not whitelisted")]
+    NotWhitelisted,
+    #[error("application not found in manifest")]
+    ApplicationNotFound,
+}
+
+impl From<ServiceStatusError> for Status {
+    fn from(error: ServiceStatusError) -> Self {
+        match error {
+            ServiceStatusError::NotWhitelisted => Self::permission_denied(error.to_string()),
+            ServiceStatusError::ApplicationNotFound => Self::not_found(error.to_string()),
+        }
+    }
+}
+
 #[tonic::async_trait]
 pub trait SystemdBackend: Send + Sync {
     async fn get_unit_snapshot(&self, name: String) -> Result<Snapshot>;
@@ -106,7 +123,7 @@ where
         if self.is_unit_whitelisted(name) {
             Ok(())
         } else {
-            bail!("unit is not whitelisted")
+            Err(ServiceStatusError::NotWhitelisted.into())
         }
     }
 
@@ -268,7 +285,7 @@ where
             .applications
             .iter()
             .find(|candidate| candidate.name == app_name)
-            .ok_or_else(|| anyhow::anyhow!("application not found in manifest"))?;
+            .ok_or(ServiceStatusError::ApplicationNotFound)?;
 
         validate_service_name(&service_name)?;
 
@@ -728,16 +745,24 @@ mod systemd_parity_tests {
     #[test]
     fn service_errors_map_to_expected_grpc_codes() {
         assert_eq!(
-            map_err(anyhow::anyhow!("unit is not whitelisted")).code(),
+            map_err(ServiceStatusError::NotWhitelisted.into()).code(),
             tonic::Code::PermissionDenied
         );
         assert_eq!(
-            map_err(anyhow::anyhow!("unit not found")).code(),
+            map_err(ServiceStatusError::ApplicationNotFound.into()).code(),
             tonic::Code::NotFound
         );
         assert_eq!(
-            map_err(anyhow::anyhow!("systemd bus disconnected")).code(),
+            map_err(anyhow::anyhow!("unit not found in backend")).code(),
             tonic::Code::Internal
+        );
+        assert_eq!(
+            map_err(
+                anyhow::Error::new(ServiceStatusError::NotWhitelisted)
+                    .context("checking unit access")
+            )
+            .code(),
+            tonic::Code::PermissionDenied
         );
     }
 }
@@ -1063,13 +1088,8 @@ where
 }
 
 fn map_err(err: anyhow::Error) -> Status {
-    // Preserve domain-specific status codes for systemd errors.
-    // TODO: Replace string matching with typed backend errors in a separate follow-up.
-    if err.to_string().contains("whitelisted") {
-        Status::permission_denied(err.to_string())
-    } else if err.to_string().contains("not found") {
-        Status::not_found(err.to_string())
-    } else {
-        Status::internal(err.to_string())
+    match err.downcast::<ServiceStatusError>() {
+        Ok(error) => error.into(),
+        Err(error) => Status::internal(error.to_string()),
     }
 }
