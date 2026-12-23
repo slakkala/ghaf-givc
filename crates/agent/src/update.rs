@@ -178,7 +178,7 @@ impl Update for UpdateService {
             &request.destination,
             "--validate",
         ]);
-        let stream = pull_stream(args).await?;
+        let stream = pull_stream(args)?;
         Ok(Response::new(Box::pin(stream)))
     }
 
@@ -215,7 +215,7 @@ impl Update for UpdateService {
                 |path| path.display().to_string(),
             );
         args.extend(["--signature".to_owned(), signature]);
-        let stream = output_stream::<ImageInstallResponse>(args).await?;
+        let stream = output_stream(args)?;
         Ok(Response::new(Box::pin(stream)))
     }
 
@@ -239,7 +239,7 @@ impl Update for UpdateService {
         if let Some(host) = request.cachix_host {
             args.extend(["--cachix-host".to_owned(), host]);
         }
-        let stream = output_stream::<SetGenerationResponse>(args).await?;
+        let stream = output_stream(args)?;
         Ok(Response::new(Box::pin(stream)))
     }
 }
@@ -335,7 +335,7 @@ impl From<AvailableUpdateJson> for AvailableUpdate {
     }
 }
 
-async fn pull_stream<S>(
+fn pull_stream<S>(
     args: Vec<S>,
 ) -> Result<ReceiverStream<Result<RegistryPullResponse, Status>>, Status>
 where
@@ -451,14 +451,44 @@ fn parse_pull_line(line: &str) -> Result<Option<RegistryPullResponse>, Status> {
     }
 }
 
-async fn output_stream<T>(args: Vec<String>) -> Result<ReceiverStream<Result<T, Status>>, Status>
+fn output_stream<T>(args: Vec<String>) -> Result<ReceiverStream<Result<T, Status>>, Status>
 where
     T: FromOutputResponse + Send + 'static,
 {
-    output_stream_from("ota-update", args).await
+    output_stream_from("ota-update", args)
 }
 
-async fn output_stream_from<T>(
+async fn output_task<T>(
+    mut stream: impl tokio::io::AsyncRead + Unpin,
+    tx: mpsc::Sender<Result<T, Status>>,
+    conv: impl Fn(String) -> T,
+    name: &'static str,
+) -> Result<(), Status> {
+    let mut buffer = [0_u8; 1024];
+    loop {
+        match stream.read(&mut buffer).await {
+            Ok(0) => return Ok::<(), Status>(()),
+            Ok(count) => {
+                if tx
+                    .send(Ok(conv(
+                        String::from_utf8_lossy(&buffer[..count]).into_owned(),
+                    )))
+                    .await
+                    .is_err()
+                {
+                    return Ok(());
+                }
+            }
+            Err(err) => {
+                return Err(Status::internal(format!(
+                    "failed reading update {name}: {err}"
+                )));
+            }
+        }
+    }
+}
+
+fn output_stream_from<T>(
     program: &str,
     args: Vec<String>,
 ) -> Result<ReceiverStream<Result<T, Status>>, Status>
@@ -481,58 +511,8 @@ where
         .ok_or_else(|| Status::internal("ota-update stderr unavailable"))?;
     let (tx, rx) = mpsc::channel(3);
     tokio::spawn(async move {
-        let stdout_tx = tx.clone();
-        let stdout_task = tokio::spawn(async move {
-            let mut stdout = stdout;
-            let mut buffer = [0_u8; 1024];
-            loop {
-                match stdout.read(&mut buffer).await {
-                    Ok(0) => return Ok::<(), Status>(()),
-                    Ok(count) => {
-                        if stdout_tx
-                            .send(Ok(T::output(
-                                String::from_utf8_lossy(&buffer[..count]).into_owned(),
-                            )))
-                            .await
-                            .is_err()
-                        {
-                            return Ok(());
-                        }
-                    }
-                    Err(err) => {
-                        return Err(Status::internal(format!(
-                            "failed reading update output: {err}"
-                        )));
-                    }
-                }
-            }
-        });
-        let stderr_tx = tx.clone();
-        let stderr_task = tokio::spawn(async move {
-            let mut stderr = stderr;
-            let mut buffer = [0_u8; 1024];
-            loop {
-                match stderr.read(&mut buffer).await {
-                    Ok(0) => return Ok::<(), Status>(()),
-                    Ok(count) => {
-                        if stderr_tx
-                            .send(Ok(T::error(
-                                String::from_utf8_lossy(&buffer[..count]).into_owned(),
-                            )))
-                            .await
-                            .is_err()
-                        {
-                            return Ok(());
-                        }
-                    }
-                    Err(err) => {
-                        return Err(Status::internal(format!(
-                            "failed reading update error: {err}"
-                        )));
-                    }
-                }
-            }
-        });
+        let stdout_task = tokio::spawn(output_task(stdout, tx.clone(), T::output, "output"));
+        let stderr_task = tokio::spawn(output_task(stderr, tx.clone(), T::error, "error"));
         let status = child.wait().await;
         let stdout_result = stdout_task.await;
         let stderr_result = stderr_task.await;
@@ -863,7 +843,6 @@ mod tests {
             "/bin/sh",
             vec!["-c".to_owned(), "printf 'cache output'; exit 0".to_owned()],
         )
-        .await
         .unwrap()
         .collect::<Vec<_>>()
         .await;
@@ -877,7 +856,6 @@ mod tests {
             "/bin/sh",
             vec!["-c".to_owned(), "printf failure >&2; exit 7".to_owned()],
         )
-        .await
         .unwrap()
         .collect::<Vec<_>>()
         .await;
@@ -903,7 +881,6 @@ mod tests {
                 ],
             ),
         )
-        .await
         .expect("stream setup must not wait for process completion")
         .unwrap();
         drop(stream);

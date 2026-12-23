@@ -216,7 +216,7 @@ where
             let mut interval = tokio::time::interval(Duration::from_millis(400));
             for _ in 0..50 {
                 interval.tick().await;
-                let sample = monitor_sample(&unit_name, pid, started).await;
+                let sample = monitor_sample(&unit_name, pid, started);
                 if tx.send(sample).await.is_err() {
                     return;
                 }
@@ -397,7 +397,7 @@ fn synthetic_dead_snapshot(name: &str) -> Snapshot {
     }
 }
 
-async fn monitor_sample(
+fn monitor_sample(
     name: &str,
     pid: u32,
     started: Instant,

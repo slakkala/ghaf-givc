@@ -230,6 +230,10 @@ where
 }
 
 impl WifiService {
+    /// Create new `WifiService` instance
+    ///
+    /// # Errors
+    /// Fails if connection to D-Bus cannot be established
     pub async fn new() -> Result<Self> {
         Ok(Self {
             backend: Arc::new(NetworkManagerBackend::new().await?),
@@ -345,7 +349,7 @@ fn infer_security(flags: u32, wpa_flags: u32, rsn_flags: u32) -> String {
         security.push_str("802.1X ");
     }
     if flags != NM_AP_SEC_NONE && wpa_flags != NM_AP_SEC_NONE && rsn_flags != NM_AP_SEC_NONE {
-        security = "None".to_owned();
+        "None".clone_into(&mut security);
     }
     security
 }

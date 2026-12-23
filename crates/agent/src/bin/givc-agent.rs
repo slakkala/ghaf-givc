@@ -9,7 +9,5 @@ async fn main() -> anyhow::Result<()> {
     givc_agent::trace_init(cli.debug)?;
     let config = givc_agent::config::AgentConfig::load(&cli.config)?;
     tracing::info!(config = %cli.config.display(), "givc-agent cli parsed");
-    givc_agent::runtime::AgentRuntime::from_config(config)?
-        .serve()
-        .await
+    Box::pin(givc_agent::runtime::AgentRuntime::from_config(config)?.serve()).await
 }

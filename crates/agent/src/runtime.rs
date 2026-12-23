@@ -220,9 +220,10 @@ impl AgentRuntime {
         let result = async {
             let config = self.config.clone();
             if config.capabilities.event_proxy.enabled {
-                proxy_workers.extend(
-                    eventproxy::start_event_proxy_services(&config, shutdown.clone()).await?,
-                );
+                proxy_workers.extend(eventproxy::start_event_proxy_services(
+                    &config,
+                    shutdown.clone(),
+                )?);
             }
             if config.capabilities.socket_proxy.enabled {
                 proxy_workers.extend(

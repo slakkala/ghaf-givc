@@ -387,7 +387,7 @@ impl pb::eventproxy::event_service_server::EventService for EventProxyServer {
     }
 }
 
-pub(crate) async fn start_event_proxy_services(
+pub(crate) fn start_event_proxy_services(
     config: &AgentConfig,
     shutdown: crate::runtime::AgentShutdown,
 ) -> Result<Vec<tokio::task::JoinHandle<()>>> {
@@ -403,7 +403,7 @@ pub(crate) async fn start_event_proxy_services(
         if shutdown.is_cancelled() {
             break;
         }
-        match start_event_proxy_service(config, event.clone(), shutdown.clone()).await {
+        match start_event_proxy_service(config, event.clone(), shutdown.clone()) {
             Ok(worker) => workers.push(worker),
             Err(err) => error!(error = %err, "event: unable to start configured proxy; continuing"),
         }
@@ -412,7 +412,7 @@ pub(crate) async fn start_event_proxy_services(
     Ok(workers)
 }
 
-async fn start_event_proxy_service(
+fn start_event_proxy_service(
     config: &AgentConfig,
     event: EventConfig,
     shutdown: crate::runtime::AgentShutdown,
@@ -892,7 +892,7 @@ mod tests {
         );
 
         let (_shutdown_trigger, shutdown) = crate::runtime::AgentShutdown::channel();
-        let result = start_event_proxy_service(&AgentConfig::default(), event, shutdown).await;
+        let result = start_event_proxy_service(&AgentConfig::default(), event, shutdown);
         tokio::task::yield_now().await;
 
         assert!(result.is_ok(), "{result:?}");
@@ -908,7 +908,7 @@ mod tests {
         ];
         let (trigger, shutdown) = crate::runtime::AgentShutdown::channel();
 
-        let workers = start_event_proxy_services(&config, shutdown).await.unwrap();
+        let workers = start_event_proxy_services(&config, shutdown).unwrap();
 
         assert_eq!(workers.len(), 1, "valid sibling must still start");
         trigger.trigger();
