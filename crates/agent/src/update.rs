@@ -369,14 +369,8 @@ where
                 }
             };
 
-            let response = match parse_pull_line(&line) {
-                Ok(Some(response)) => response,
-                Ok(None) => continue,
-                Err(err) => {
-                    stream_error = Some(err);
-                    let _ = child.kill().await;
-                    break;
-                }
+            let Some(response) = parse_pull_line(&line) else {
+                continue;
             };
             has_result = matches!(
                 &response.update,
@@ -427,27 +421,25 @@ enum PullOutput {
     Result(PullResult),
 }
 
-fn parse_pull_line(line: &str) -> Result<Option<RegistryPullResponse>, Status> {
+fn parse_pull_line(line: &str) -> Option<RegistryPullResponse> {
     // FIXME: Temporary compatibility with ota-update's mixed text/JSONL stdout, matching Go.
-    let Ok(output) = serde_json::from_str::<PullOutput>(line) else {
-        return Ok(None);
-    };
+    let output = serde_json::from_str::<PullOutput>(line).ok()?;
 
     match output {
-        PullOutput::Event(PullEvent::Ignored) => Ok(None),
-        PullOutput::Event(event) => Ok(Some(RegistryPullResponse {
+        PullOutput::Event(PullEvent::Ignored) => None,
+        PullOutput::Event(event) => Some(RegistryPullResponse {
             update: Some(update::registry_pull_response::Update::Progress(
                 event.into(),
             )),
-        })),
-        PullOutput::Result(result) => Ok(Some(RegistryPullResponse {
+        }),
+        PullOutput::Result(result) => Some(RegistryPullResponse {
             update: Some(update::registry_pull_response::Update::Result(
                 update::RegistryPullResult {
                     output_dir: result.output_dir,
                     manifest_path: result.manifest_path,
                 },
             )),
-        })),
+        }),
     }
 }
 
@@ -778,7 +770,6 @@ mod tests {
     #[test]
     fn parses_pull_progress_jsonl() {
         let response = parse_pull_line(r#"{"event":"blob_verified","digest":"sha256:test"}"#)
-            .expect("progress line should parse")
             .expect("known event should produce a response");
 
         assert!(matches!(
@@ -792,7 +783,6 @@ mod tests {
         let response = parse_pull_line(
             r#"{"outputDir":"/persist/sysupdate/update","manifestPath":"/persist/sysupdate/update/manifest.json"}"#,
         )
-        .expect("result line should parse")
         .expect("result should produce a response");
 
         let Some(update::registry_pull_response::Update::Result(result)) = response.update else {
@@ -810,7 +800,6 @@ mod tests {
         let response = parse_pull_line(
             r#"{"output_dir":"/persist/update","manifest_path":"/persist/update/manifest.json"}"#,
         )
-        .expect("CLI result should parse")
         .expect("result should produce a response");
 
         let Some(update::registry_pull_response::Update::Result(result)) = response.update else {
@@ -871,16 +860,16 @@ mod tests {
 
     #[tokio::test]
     async fn output_stream_returns_before_subprocess_finishes() {
-        let stream = tokio::time::timeout(
-            std::time::Duration::from_millis(50),
+        let stream = tokio::time::timeout(std::time::Duration::from_millis(50), async {
             super::output_stream_from::<givc_common::pb::update::SetGenerationResponse>(
                 "/bin/sh",
                 vec![
                     "-c".to_owned(),
                     "printf first; sleep 0.2; printf second".to_owned(),
                 ],
-            ),
-        )
+            )
+        })
+        .await
         .expect("stream setup must not wait for process completion")
         .unwrap();
         drop(stream);
@@ -888,10 +877,6 @@ mod tests {
 
     #[test]
     fn ignores_non_json_pull_output() {
-        assert!(
-            parse_pull_line("pull layout: /tmp/mock-destination")
-                .expect("human-readable output should be ignored")
-                .is_none()
-        );
+        assert!(parse_pull_line("pull layout: /tmp/mock-destination").is_none());
     }
 }

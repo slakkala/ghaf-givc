@@ -176,7 +176,7 @@ fn network_stats_from_sample(
                     .sampled_at
                     .checked_duration_since(previous.sampled_at)
                     .map_or(0, |duration| {
-                        duration.as_nanos().min(u128::from(u64::MAX)) as u64
+                        u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
                     }),
             )
         });
@@ -233,10 +233,10 @@ fn process_stats_from_snapshot(
     let mut changes: Vec<(String, u64, u64, u64)> = Vec::new();
     for (pid, current) in &snapshot.processes {
         if let Some(prev) = state.processes.get(pid) {
-            let current_cutime = current.cutime.max(0) as u64;
-            let prev_cutime = prev.cutime.max(0) as u64;
-            let current_cstime = current.cstime.max(0) as u64;
-            let prev_cstime = prev.cstime.max(0) as u64;
+            let current_cutime = u64::try_from(current.cutime).unwrap_or_default();
+            let prev_cutime = u64::try_from(prev.cutime).unwrap_or_default();
+            let current_cstime = u64::try_from(current.cstime).unwrap_or_default();
+            let prev_cstime = u64::try_from(prev.cstime).unwrap_or_default();
             let user = current.utime.saturating_sub(prev.utime)
                 + current_cutime.saturating_sub(prev_cutime);
             let sys = current.stime.saturating_sub(prev.stime)
@@ -291,6 +291,7 @@ fn process_stats_from_snapshot(
     }
 }
 
+#[allow(clippy::cast_precision_loss)]
 fn pct(value: u64, total: u64) -> f32 {
     if total == 0 {
         0.0
@@ -311,26 +312,19 @@ fn collect_process_snapshot() -> Result<ProcessSnapshot> {
         bail!("failed to read stats")
     };
     for (idx, field) in values.split_whitespace().take(10).enumerate() {
-        let val = field
-            .parse::<u64>()
-            .map_err(|_| anyhow::anyhow!("failed to read stats"))?;
+        let val = field.parse().context("failed to read stats")?;
         totals[idx] = val;
         jiffies += val;
     }
 
     let mut processes = HashMap::new();
-    for proc in procfs::process::all_processes()? {
-        let proc = match proc {
-            Ok(proc) => proc,
-            Err(_) => continue,
-        };
-        let stat = match proc.stat() {
-            Ok(stat) => stat,
-            Err(_) => continue,
+    for proc in procfs::process::all_processes()?.filter_map(Result::ok) {
+        let Ok(stat) = proc.stat() else {
+            continue;
         };
         let rss = stat.rss;
         processes.insert(
-            proc.pid() as u32,
+            proc.pid().cast_unsigned(),
             ProcessSample {
                 name: stat.comm,
                 utime: stat.utime,

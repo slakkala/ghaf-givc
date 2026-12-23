@@ -699,8 +699,9 @@ fn input_event_to_message(event: &InputEvent) -> pb::eventproxy::InputEvent {
     let timestamp = event
         .timestamp()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos().min(i64::MAX as u128) as i64)
-        .unwrap_or_default();
+        .map_or(0, |duration| {
+            i64::try_from(duration.as_nanos()).unwrap_or(i64::MAX)
+        });
     pb::eventproxy::InputEvent {
         timestamp,
         r#type: u32::from(event.event_type().0),

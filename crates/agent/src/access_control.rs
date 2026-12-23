@@ -312,7 +312,7 @@ mod tests {
 
     fn descriptor(authorizer: &Authorizer, path: &str) -> MethodDescriptor {
         let parsed = parse_grpc_method(path).expect("method path");
-        method_descriptor(&authorizer.pool, &parsed).expect("method descriptor")
+        method_descriptor(&authorizer.pool, parsed).expect("method descriptor")
     }
 
     fn frame(message: &impl Message) -> Vec<u8> {

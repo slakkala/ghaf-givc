@@ -515,7 +515,12 @@ fn socket_proxy_listener_address(
     proxy: &ProxyConfig,
 ) -> Result<ListenerAddress> {
     let mut listener_proxy = proxy.clone();
-    listener_proxy.transport.address = config.network.agent.transport.address.clone();
+    config
+        .network
+        .agent
+        .transport
+        .address
+        .clone_into(&mut listener_proxy.transport.address);
     let endpoint = socket_proxy_endpoint_config(config, &listener_proxy)?;
     endpoint.transport.address.try_into()
 }

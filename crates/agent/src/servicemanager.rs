@@ -203,20 +203,23 @@ where
             bail!("unit {} is {}", snapshot.name, snapshot.active_state);
         }
 
-        let pid = self.backend.get_unit_main_pid(name.clone()).await?;
+        let pid = self
+            .backend
+            .get_unit_main_pid(name.clone())
+            .await?
+            .try_into()?;
         if pid == 0 {
             bail!("failed to unwrap integer value from dbus.Variant")
         }
 
         let (tx, rx) = mpsc::channel(8);
-        let unit_name = name;
 
         tokio::spawn(async move {
             let started = Instant::now();
             let mut interval = tokio::time::interval(Duration::from_millis(400));
             for _ in 0..50 {
                 interval.tick().await;
-                let sample = monitor_sample(&unit_name, pid, started);
+                let sample = monitor_sample(&name, pid, started);
                 if tx.send(sample).await.is_err() {
                     return;
                 }
@@ -259,8 +262,7 @@ where
     ) -> Result<ApplicationStartPlan> {
         let app_name = service_name
             .split_once('@')
-            .map(|(name, _)| name)
-            .unwrap_or(&service_name);
+            .map_or(&*service_name, |(name, _)| name);
 
         let app = self
             .applications
@@ -397,12 +399,13 @@ fn synthetic_dead_snapshot(name: &str) -> Snapshot {
     }
 }
 
+#[allow(clippy::cast_precision_loss)]
 fn monitor_sample(
     name: &str,
-    pid: u32,
+    pid: i32,
     started: Instant,
 ) -> Result<pb::systemd::UnitResourceResponse, Status> {
-    let proc = procfs::process::Process::new(pid as i32)
+    let proc = procfs::process::Process::new(pid)
         .map_err(|err| Status::not_found(format!("cannot monitor unit {name}: {err}")))?;
     let stat = proc
         .stat()

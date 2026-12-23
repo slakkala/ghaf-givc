@@ -237,11 +237,10 @@ async fn stream_reader<R, F>(
     let mut buffer = [0_u8; 1024];
     loop {
         match reader.read(&mut buffer).await {
-            Ok(0) => break,
-            Ok(n) => {
+            Ok(n) if n > 0 => {
                 let _ = tx.send(Ok(make_response(buffer[..n].to_vec()))).await;
             }
-            Err(_) => break,
+            _ => break,
         }
     }
 }
