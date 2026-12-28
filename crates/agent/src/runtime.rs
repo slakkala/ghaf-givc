@@ -326,22 +326,22 @@ impl AgentRuntime {
             server = server.add_optional_service(wifi_service);
 
             let result = if let Some(tls) = &self.config.network.tls_config {
-                serve_until_shutdown(
+                Box::pin(serve_until_shutdown(
                     server.serve_with_incoming_shutdown(
                         tls_incoming(listener, tls_acceptor(tls)?),
                         shutdown_signal(shutdown_trigger.clone()),
                     ),
                     shutdown.clone(),
-                )
+                ))
                 .await
             } else {
-                serve_until_shutdown(
+                Box::pin(serve_until_shutdown(
                     server.serve_with_incoming_shutdown(
                         listener,
                         shutdown_signal(shutdown_trigger.clone()),
                     ),
                     shutdown.clone(),
-                )
+                ))
                 .await
             };
             result?;

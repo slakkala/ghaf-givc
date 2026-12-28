@@ -4,7 +4,7 @@ pub trait RewrapErr<T> {
     fn rewrap_err(self) -> Result<T, tonic::Status>;
 }
 
-impl<T> RewrapErr<T> for anyhow::Result<T> {
+impl<T, E: ToString> RewrapErr<T> for Result<T, E> {
     fn rewrap_err(self) -> Result<T, tonic::Status> {
         self.map_err(|err| tonic::Status::internal(err.to_string()))
     }

@@ -5,13 +5,11 @@ use std::collections::HashSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use givc_common::pb;
+use givc_common::{pb, tonic::RewrapErr};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
@@ -74,6 +72,13 @@ fn is_executable(path: &Path) -> bool {
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
+#[allow(clippy::unnecessary_wraps)]
+fn event_response<E>(
+    event: pb::exec::command_response::Event,
+) -> Result<pb::exec::CommandResponse, E> {
+    Ok(pb::exec::CommandResponse { event: Some(event) })
+}
+
 #[tonic::async_trait]
 impl pb::exec::exec_server::Exec for ExecService {
     type RunCommandStream = ReceiverStream<Result<pb::exec::CommandResponse, Status>>;
@@ -82,11 +87,13 @@ impl pb::exec::exec_server::Exec for ExecService {
         &self,
         request: Request<tonic::Streaming<pb::exec::CommandRequest>>,
     ) -> Result<Response<Self::RunCommandStream>, Status> {
+        use pb::exec::command_response::Event;
+
         let mut inbound = request.into_inner();
         let first = inbound
             .message()
             .await
-            .map_err(|err| Status::internal(err.to_string()))?
+            .rewrap_err()?
             .ok_or_else(|| Status::invalid_argument("failed to receive start command"))?;
 
         let Some(pb::exec::command_request::Command::Start(start)) = first.command else {
@@ -107,7 +114,6 @@ impl pb::exec::exec_server::Exec for ExecService {
         }
         cmd.env_clear().envs(&start.env_vars);
 
-        let mut stdin_pipe = None;
         if start.stdin.is_some() {
             cmd.stdin(Stdio::piped());
         } else {
@@ -116,63 +122,39 @@ impl pb::exec::exec_server::Exec for ExecService {
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
 
-        let mut child = cmd
-            .spawn()
-            .map_err(|err| Status::internal(err.to_string()))?;
-        let pid = child.id().unwrap_or_default() as i32;
+        let mut child = cmd.spawn().rewrap_err()?;
+        let pid = child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or_default();
 
-        if let Some(stdin) = child.stdin.take() {
-            stdin_pipe = Some(Arc::new(Mutex::new(stdin)));
-        }
+        let mut stdin_pipe = child.stdin.take();
 
         let _ = tx
-            .send(Ok(pb::exec::CommandResponse {
-                event: Some(pb::exec::command_response::Event::Started(
-                    pb::exec::StartedEvent { pid },
-                )),
-            }))
+            .send(event_response(Event::Started(pb::exec::StartedEvent {
+                pid,
+            })))
             .await;
 
         let mut reader_tasks = Vec::new();
-        if let Some(mut stdout) = child.stdout.take() {
+        if let Some(stdout) = child.stdout.take() {
             let tx = tx.clone();
-            reader_tasks.push(tokio::spawn(async move {
-                stream_reader(&mut stdout, tx, |data| pb::exec::CommandResponse {
-                    event: Some(pb::exec::command_response::Event::Stdout(
-                        pb::exec::CommandIo { payload: data },
-                    )),
-                })
-                .await;
-            }));
+            reader_tasks.push(tokio::spawn(stream_reader(stdout, tx, Event::Stdout)));
         }
 
-        if let Some(mut stderr) = child.stderr.take() {
+        if let Some(stderr) = child.stderr.take() {
             let tx = tx.clone();
-            reader_tasks.push(tokio::spawn(async move {
-                stream_reader(&mut stderr, tx, |data| pb::exec::CommandResponse {
-                    event: Some(pb::exec::command_response::Event::Stderr(
-                        pb::exec::CommandIo { payload: data },
-                    )),
-                })
-                .await;
-            }));
+            reader_tasks.push(tokio::spawn(stream_reader(stderr, tx, Event::Stderr)));
         }
 
-        if let (Some(stdin), Some(initial)) = (stdin_pipe.as_ref(), start.stdin.as_ref())
+        if let Some((stdin, initial)) = stdin_pipe.as_mut().zip(start.stdin.as_ref())
             && !initial.is_empty()
         {
-            let mut guard = stdin.lock().await;
-            guard
-                .write_all(initial)
-                .await
-                .map_err(|err| Status::internal(err.to_string()))?;
+            stdin.write_all(initial).await.rewrap_err()?;
         }
 
-        let input_stdin = stdin_pipe;
-        let signal_pid = pid;
-        let (input_done_tx, input_done_rx) = tokio::sync::oneshot::channel();
+        let (input_done_tx, mut input_done_rx) = tokio::sync::oneshot::channel();
         let input_task = tokio::spawn(async move {
-            tokio::pin!(input_done_rx);
             loop {
                 tokio::select! {
                     _ = &mut input_done_rx => break,
@@ -180,15 +162,14 @@ impl pb::exec::exec_server::Exec for ExecService {
                         let Some(Ok(msg)) = msg else { break };
                         match msg.command {
                             Some(pb::exec::command_request::Command::Stdin(stdin_msg)) => {
-                                if let Some(stdin) = &input_stdin {
-                                    let mut guard = stdin.lock().await;
-                                    let _ = guard.write_all(&stdin_msg.payload).await;
+                                if let Some(stdin) = &mut stdin_pipe {
+                                    let _ = stdin.write_all(&stdin_msg.payload).await;
                                 }
                             }
                             Some(pb::exec::command_request::Command::Signal(sig)) => {
                                 if let Ok(signal) = nix::sys::signal::Signal::try_from(sig.signal) {
                                     let _ = nix::sys::signal::kill(
-                                        nix::unistd::Pid::from_raw(signal_pid),
+                                        nix::unistd::Pid::from_raw(pid),
                                         signal,
                                     );
                                 }
@@ -208,16 +189,14 @@ impl pb::exec::exec_server::Exec for ExecService {
             for reader_task in reader_tasks {
                 let _ = reader_task.await;
             }
-            let code = match status {
+            let return_code = match status {
                 Ok(status) => status.code().unwrap_or(-1),
                 Err(_) => 1,
             };
             let _ = tx
-                .send(Ok(pb::exec::CommandResponse {
-                    event: Some(pb::exec::command_response::Event::Finished(
-                        pb::exec::FinishedEvent { return_code: code },
-                    )),
-                }))
+                .send(event_response(Event::Finished(pb::exec::FinishedEvent {
+                    return_code,
+                })))
                 .await;
         });
 
@@ -226,18 +205,22 @@ impl pb::exec::exec_server::Exec for ExecService {
 }
 
 async fn stream_reader<R, F>(
-    reader: &mut R,
+    mut reader: R,
     tx: mpsc::Sender<Result<pb::exec::CommandResponse, Status>>,
-    make_response: F,
+    make_event: F,
 ) where
     R: AsyncRead + Unpin,
-    F: Fn(Vec<u8>) -> pb::exec::CommandResponse,
+    F: Fn(pb::exec::CommandIo) -> pb::exec::command_response::Event,
 {
     let mut buffer = [0_u8; 1024];
     loop {
         match reader.read(&mut buffer).await {
             Ok(n) if n > 0 => {
-                let _ = tx.send(Ok(make_response(buffer[..n].to_vec()))).await;
+                let _ = tx
+                    .send(event_response(make_event(pb::exec::CommandIo {
+                        payload: buffer[..n].to_vec(),
+                    })))
+                    .await;
             }
             _ => break,
         }
