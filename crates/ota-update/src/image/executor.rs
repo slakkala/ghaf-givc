@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, ensure};
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
-use tokio::process::{Child, ChildStdout, Command};
+use tokio::process::{Child, Command};
 use tokio::task::JoinSet;
 use tonic::async_trait;
 
@@ -69,8 +69,8 @@ impl Executor for ShellExecutor {
 }
 
 async fn run_stages(stages: &[CommandSpec]) -> Result<()> {
-    let mut children: Vec<(String, Child)> = Vec::new();
-    let mut previous: Option<ChildStdout> = None;
+    let mut children = Vec::new();
+    let mut previous = None;
     let mut pumps = JoinSet::new();
     let last = stages.len() - 1;
 

@@ -423,7 +423,7 @@ enum PullOutput {
 
 fn parse_pull_line(line: &str) -> Option<RegistryPullResponse> {
     // FIXME: Temporary compatibility with ota-update's mixed text/JSONL stdout, matching Go.
-    let output = serde_json::from_str::<PullOutput>(line).ok()?;
+    let output = serde_json::from_str(line).ok()?;
 
     match output {
         PullOutput::Event(PullEvent::Ignored) => None,
@@ -459,7 +459,7 @@ async fn output_task<T>(
     let mut buffer = [0_u8; 1024];
     loop {
         match stream.read(&mut buffer).await {
-            Ok(0) => return Ok::<(), Status>(()),
+            Ok(0) => return Ok(()),
             Ok(count) => {
                 if tx
                     .send(Ok(conv(

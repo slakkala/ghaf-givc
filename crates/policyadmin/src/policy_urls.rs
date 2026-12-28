@@ -240,7 +240,7 @@ impl PolicyUrlMonitor {
         }
 
         let headers = head_resp.headers();
-        let mut remote_head: Option<String> = None;
+        let mut remote_head = None;
 
         if let Some(etag) = headers.get(ETAG)
             && let Ok(s) = etag.to_str()

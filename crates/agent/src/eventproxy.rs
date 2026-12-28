@@ -529,7 +529,7 @@ async fn run_event_proxy_producer(
         result = client.register_device(device_info) => { result?; },
     }
 
-    let (tx, rx) = mpsc::channel::<pb::eventproxy::InputEvent>(32);
+    let (tx, rx) = mpsc::channel(32);
     let stream = ReceiverStream::new(rx);
     let reader = tokio::spawn(stream_device_events(event_stream, tx, shutdown.clone()));
     let response = match finish_event_reader_and_rpc(
@@ -721,11 +721,11 @@ struct UInputDevice {
 
 impl UInputDevice {
     fn new_mouse(name: &str) -> Result<Self> {
-        let mut keys = AttributeSet::<KeyCode>::new();
+        let mut keys = AttributeSet::new();
         for key in [KeyCode::BTN_LEFT, KeyCode::BTN_RIGHT, KeyCode::BTN_MIDDLE] {
             keys.insert(key);
         }
-        let mut axes = AttributeSet::<RelativeAxisCode>::new();
+        let mut axes = AttributeSet::new();
         for axis in [
             RelativeAxisCode::REL_X,
             RelativeAxisCode::REL_Y,
@@ -743,7 +743,7 @@ impl UInputDevice {
     }
 
     fn new_gamepad(name: &str) -> Result<Self> {
-        let mut keys = AttributeSet::<KeyCode>::new();
+        let mut keys = AttributeSet::new();
         for key in [
             KeyCode::BTN_SOUTH,
             KeyCode::BTN_EAST,
@@ -956,7 +956,7 @@ mod tests {
             while stream.next().await.is_some() {
                 received += 1;
             }
-            Ok::<_, Status>(received)
+            Ok(received)
         };
         let (_trigger, mut shutdown) = crate::runtime::AgentShutdown::channel();
 
@@ -986,7 +986,7 @@ mod tests {
             while rx.recv().await.is_some() {
                 received += 1;
             }
-            Ok::<_, Status>(received)
+            Ok(received)
         };
         let worker =
             tokio::spawn(
@@ -1058,7 +1058,7 @@ mod tests {
                 evdev::SynchronizationCode::SYN_REPORT.0,
                 0,
             )]),
-            vec![Vec::<InputEvent>::new()]
+            vec![Vec::new()]
         );
     }
 

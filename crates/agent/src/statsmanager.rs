@@ -232,7 +232,7 @@ fn process_stats_from_snapshot(
     let user_cycles = snapshot.totals[0].saturating_sub(state.totals[0]);
     let sys_cycles = snapshot.totals[2].saturating_sub(state.totals[2]);
 
-    let mut changes: Vec<(String, u64, u64, u64)> = Vec::new();
+    let mut changes = Vec::new();
     for (pid, current) in &snapshot.processes {
         if let Some(prev) = state.processes.get(pid) {
             let current_child_user = u64::try_from(current.cutime).unwrap_or_default();

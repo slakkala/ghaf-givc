@@ -323,7 +323,7 @@ where
     T: serde::Deserialize<'de>,
     T: Default,
 {
-    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
+    Option::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
 #[cfg(test)]

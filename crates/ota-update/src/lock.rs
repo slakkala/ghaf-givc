@@ -56,7 +56,7 @@ impl UpdateLock {
                     && fields
                         .get(6)
                         .and_then(|identity| identity.rsplit(':').next())
-                        .and_then(|ino| ino.parse::<u64>().ok())
+                        .and_then(|ino| ino.parse().ok())
                         == Some(metadata.ino())
             }))
     }

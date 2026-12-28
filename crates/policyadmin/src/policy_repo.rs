@@ -257,7 +257,7 @@ impl PolicyRepoMonitor {
                 } {
                     let _ = write!(changes_str, "{kind} {}", subject.to_str_lossy());
                 }
-                Ok::<_, Exn>(Action::Continue(()))
+                Ok(Action::Continue(()))
             })?;
 
         Ok(changes_str)

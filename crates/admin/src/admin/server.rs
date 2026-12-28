@@ -155,7 +155,7 @@ impl AdminServiceImpl {
                             value: value.to_string(),
                         })
                     })
-                    .collect::<Vec<_>>()
+                    .collect()
             })
             .unwrap_or_default();
         Self {

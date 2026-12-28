@@ -53,7 +53,7 @@ impl PolicyAdminServer {
             .filter(|path| !path.as_os_str().is_empty())
             .context("policy store path is missing")?;
 
-        let configured_policy_map: HashMap<_, _> = config
+        let configured_policy_map = config
             .policies
             .into_iter()
             .map(|(name, destination)| {
@@ -147,7 +147,7 @@ impl pb::policyadmin::policy_admin_server::PolicyAdmin for PolicyAdminServer {
     ) -> Result<Response<pb::policyadmin::Status>, Status> {
         let mut stream = request.into_inner();
         let mut policy_name = String::new();
-        let mut temp_file: Option<PathBuf> = None;
+        let mut temp_file = None;
         let mut first_chunk = true;
 
         while let Some(chunk) = stream.next().await {

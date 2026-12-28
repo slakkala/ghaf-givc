@@ -312,12 +312,7 @@ impl AgentRuntime {
 
             server = server.add_service(StatsServiceServer::new(StatsServer::new()));
 
-            let wifi_service: Option<WifiServiceServerServer<_>> = if self
-                .config
-                .capabilities
-                .wifi
-                .enabled
-            {
+            let wifi_service = if self.config.capabilities.wifi.enabled {
                 match WifiService::new().await {
                     Ok(service) => Some(WifiServiceServerServer::new(service)),
                     Err(err) => {
@@ -648,7 +643,7 @@ mod tests {
         let slow = tokio::spawn(async {
             tokio::time::sleep(Duration::from_millis(70)).await;
         });
-        let stalled = tokio::spawn(std::future::pending::<()>());
+        let stalled = tokio::spawn(std::future::pending());
 
         let forced = drain_workers_until(vec![slow, stalled], deadline).await;
 
@@ -681,7 +676,7 @@ mod tests {
         let incoming = futures_util::stream::iter([0_u8, 1]);
         let mut accepted = concurrent_map(incoming, |connection| async move {
             if connection == 0 {
-                std::future::pending::<u8>().await
+                std::future::pending().await
             } else {
                 connection
             }

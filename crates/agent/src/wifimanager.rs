@@ -79,7 +79,7 @@ impl NetworkManagerBackend {
 
     async fn device_paths(&self) -> Result<Vec<OwnedObjectPath>> {
         let nm = self.nm_proxy().await?;
-        let device_paths: Vec<OwnedObjectPath> = nm.call("GetDevices", &()).await?;
+        let device_paths = nm.call("GetDevices", &()).await?;
         Ok(device_paths)
     }
 
@@ -499,7 +499,7 @@ mod tests {
 
     #[tokio::test]
     async fn activation_wait_has_a_bounded_timeout() {
-        let never_activates = std::future::pending::<Result<()>>();
+        let never_activates = std::future::pending();
         assert!(
             wait_for_activation_with_timeout(never_activates, Duration::from_millis(10))
                 .await

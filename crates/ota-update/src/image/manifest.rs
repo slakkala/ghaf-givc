@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
@@ -238,7 +237,7 @@ fn normalize_relative_path(value: &str) -> anyhow::Result<String> {
         anyhow::bail!("empty path is not allowed in manifest");
     }
 
-    let normalized: OsString = out.into_os_string();
+    let normalized = out.into_os_string();
     Ok(normalized.to_string_lossy().into_owned())
 }
 

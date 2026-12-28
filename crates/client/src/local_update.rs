@@ -106,7 +106,7 @@ where
         })
         .await?;
         drop(send);
-        Ok::<_, anyhow::Error>(())
+        Ok(())
     };
     let feedback = async {
         let mut ready = None;

@@ -233,7 +233,7 @@ where
             .context("while opening blob stream")?;
 
         let total = stream.content_length;
-        let mut downloaded: u64 = 0;
+        let mut downloaded = 0;
         let mut reporter = ProgressReporter::new(PROGRESS_EVENT_STEP);
         while let Some(chunk) = tokio::time::timeout(IO_CHUNK_TIMEOUT, stream.next())
             .await

@@ -274,7 +274,7 @@ where
                 "exec".to_owned(),
                 std::env::vars()
                     .map(|(key, value)| format!("{key}={value}"))
-                    .collect::<Vec<_>>(),
+                    .collect(),
             )
             .await?;
 
