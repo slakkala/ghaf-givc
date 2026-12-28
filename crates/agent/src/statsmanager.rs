@@ -121,7 +121,8 @@ impl StatsController {
 
     /// # Errors
     /// Fails if `/proc/stat` or per-process entries cannot be read.
-    pub fn get_process_stats(&self) -> Result<givc_common::pb::stats::ProcessStats> {
+    ///
+    fn get_process_stats(&self) -> Result<givc_common::pb::stats::ProcessStats> {
         let snapshot = collect_process_snapshot()?;
         let mut state = self.state.lock().expect("stats state poisoned");
         Ok(process_stats_from_snapshot(&mut state, snapshot))
@@ -131,7 +132,8 @@ impl StatsController {
     ///
     /// # Errors
     /// Fails if the interface's byte counters cannot be read or parsed.
-    pub fn get_network_stats(&self) -> Result<Option<givc_common::pb::stats::NetworkStats>> {
+    ///
+    fn get_network_stats(&self) -> Result<Option<givc_common::pb::stats::NetworkStats>> {
         let Some(interface) = &self.network_interface else {
             return Ok(None);
         };
@@ -233,14 +235,14 @@ fn process_stats_from_snapshot(
     let mut changes: Vec<(String, u64, u64, u64)> = Vec::new();
     for (pid, current) in &snapshot.processes {
         if let Some(prev) = state.processes.get(pid) {
-            let current_cutime = u64::try_from(current.cutime).unwrap_or_default();
-            let prev_cutime = u64::try_from(prev.cutime).unwrap_or_default();
-            let current_cstime = u64::try_from(current.cstime).unwrap_or_default();
-            let prev_cstime = u64::try_from(prev.cstime).unwrap_or_default();
+            let current_child_user = u64::try_from(current.cutime).unwrap_or_default();
+            let previous_child_user = u64::try_from(prev.cutime).unwrap_or_default();
+            let current_child_system = u64::try_from(current.cstime).unwrap_or_default();
+            let previous_child_system = u64::try_from(prev.cstime).unwrap_or_default();
             let user = current.utime.saturating_sub(prev.utime)
-                + current_cutime.saturating_sub(prev_cutime);
+                + current_child_user.saturating_sub(previous_child_user);
             let sys = current.stime.saturating_sub(prev.stime)
-                + current_cstime.saturating_sub(prev_cstime);
+                + current_child_system.saturating_sub(previous_child_system);
             let rss = current.rss;
             changes.push((current.name.clone(), user, sys, rss));
         }
@@ -422,10 +424,10 @@ mod tests {
     fn first_process_stats_are_empty() {
         let controller = StatsController::new();
         let mut state = controller.state.lock().unwrap();
-        let stats = process_stats_from_snapshot(&mut state, snapshot(100, 10, 5, 123));
-        assert!(stats.cpu_processes.is_empty());
-        assert!(stats.mem_processes.is_empty());
-        assert_eq!(stats.total_cycles, 100);
+        let result = process_stats_from_snapshot(&mut state, snapshot(100, 10, 5, 123));
+        assert!(result.cpu_processes.is_empty());
+        assert!(result.mem_processes.is_empty());
+        assert_eq!(result.total_cycles, 100);
     }
 
     #[test]
@@ -433,12 +435,12 @@ mod tests {
         let controller = StatsController::new();
         let mut state = controller.state.lock().unwrap();
         let _ = process_stats_from_snapshot(&mut state, snapshot(100, 10, 5, 123));
-        let stats = process_stats_from_snapshot(&mut state, snapshot(150, 20, 15, 456));
-        assert_eq!(stats.cpu_processes.len(), 1);
-        assert_eq!(stats.mem_processes.len(), 1);
-        assert_eq!(stats.cpu_processes[0].name, "alpha");
-        assert_eq!(stats.mem_processes[0].res_set_size, 456);
-        assert_eq!(stats.total_cycles, 50);
+        let result = process_stats_from_snapshot(&mut state, snapshot(150, 20, 15, 456));
+        assert_eq!(result.cpu_processes.len(), 1);
+        assert_eq!(result.mem_processes.len(), 1);
+        assert_eq!(result.cpu_processes[0].name, "alpha");
+        assert_eq!(result.mem_processes[0].res_set_size, 456);
+        assert_eq!(result.total_cycles, 50);
     }
 
     #[test]

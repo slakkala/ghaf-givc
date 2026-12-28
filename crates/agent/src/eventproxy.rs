@@ -202,7 +202,7 @@ impl EventProxyController {
         }
     }
 
-    fn open_and_extract(&self, handler: &Path) -> Result<(Device, pb::eventproxy::DeviceInfo)> {
+    fn open_and_extract(handler: &Path) -> Result<(Device, pb::eventproxy::DeviceInfo)> {
         let device = Device::open(handler)
             .with_context(|| format!("event: failed to open input device {}", handler.display()))?;
 
@@ -228,9 +228,8 @@ impl EventProxyController {
                 bail!("event: shutdown while monitoring input devices");
             }
             for entry in fs::read_dir("/dev/input").context("event: failed to read /dev/input")? {
-                let entry = match entry {
-                    Ok(entry) => entry,
-                    Err(_) => continue,
+                let Ok(entry) = entry else {
+                    continue;
                 };
                 let path = entry.path();
                 match path.file_name().and_then(|s| s.to_str()) {
@@ -243,12 +242,11 @@ impl EventProxyController {
                 if !device_type.eq_ignore_ascii_case(target_device) {
                     continue;
                 }
-                let name = match Device::open(&path)
+                let Some(name) = Device::open(&path)
                     .ok()
                     .and_then(|device| device.name().map(str::to_owned))
-                {
-                    Some(name) => name,
-                    None => continue,
+                else {
+                    continue;
                 };
                 let lower = name.to_lowercase();
                 if lower.contains("vmmouse") {
@@ -268,13 +266,12 @@ impl EventProxyController {
         }
     }
 
-    fn close(&self) -> Result<()> {
+    fn close(&self) {
         let mut guard = self
             .virtual_input
             .lock()
             .expect("event proxy mutex poisoned");
         *guard = None;
-        Ok(())
     }
 
     fn register_device(&self, info: &pb::eventproxy::DeviceInfo) -> Result<()> {
@@ -374,7 +371,7 @@ impl pb::eventproxy::event_service_server::EventService for EventProxyServer {
                     }
                 }
                 Some(Err(err)) => {
-                    let _ = self.controller.close();
+                    self.controller.close();
                     return Err(Status::internal(err.to_string()));
                 }
                 None => {
@@ -389,13 +386,13 @@ impl pb::eventproxy::event_service_server::EventService for EventProxyServer {
 
 pub(crate) fn start_event_proxy_services(
     config: &AgentConfig,
-    shutdown: crate::runtime::AgentShutdown,
-) -> Result<Vec<tokio::task::JoinHandle<()>>> {
+    shutdown: &crate::runtime::AgentShutdown,
+) -> Vec<tokio::task::JoinHandle<()>> {
     if !config.capabilities.event_proxy.enabled {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     if shutdown.is_cancelled() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
 
     let mut workers = Vec::new();
@@ -409,7 +406,7 @@ pub(crate) fn start_event_proxy_services(
         }
     }
 
-    Ok(workers)
+    workers
 }
 
 fn start_event_proxy_service(
@@ -514,7 +511,7 @@ async fn run_event_proxy_producer(
     let handler = controller
         .monitor_input_device(target_device, &shutdown)
         .await?;
-    let (dev, device_info) = controller.open_and_extract(&handler)?;
+    let (dev, device_info) = EventProxyController::open_and_extract(&handler)?;
     let event_stream = dev
         .into_event_stream()
         .context("unable to create async event stream")?;
@@ -909,7 +906,7 @@ mod tests {
         ];
         let (trigger, shutdown) = crate::runtime::AgentShutdown::channel();
 
-        let workers = start_event_proxy_services(&config, shutdown).unwrap();
+        let workers = start_event_proxy_services(&config, &shutdown);
 
         assert_eq!(workers.len(), 1, "valid sibling must still start");
         trigger.trigger();
@@ -1121,9 +1118,9 @@ mod tests {
             name: Some("gui-vm".to_owned()),
         };
         let tls = Some(givc_client::endpoint::TlsConfig {
-            ca_cert_file_path: Default::default(),
-            cert_file_path: Default::default(),
-            key_file_path: Default::default(),
+            ca_cert_file_path: PathBuf::default(),
+            cert_file_path: PathBuf::default(),
+            key_file_path: PathBuf::default(),
             tls_name: None,
         });
 

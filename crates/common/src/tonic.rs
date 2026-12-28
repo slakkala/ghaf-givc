@@ -1,4 +1,6 @@
 pub trait RewrapErr<T> {
+    /// # Errors
+    /// Returns an internal gRPC status when the source result is an error.
     fn rewrap_err(self) -> Result<T, tonic::Status>;
 }
 

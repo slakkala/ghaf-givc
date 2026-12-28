@@ -4,6 +4,7 @@
 use anyhow::{Context, ensure};
 use givc_common::pb::{admin_service_client::AdminServiceClient, update as pb};
 use givc_common::update_bundle::{CHUNK_SIZE, MAX_MANIFEST, directory, read_bounded, regular_file};
+use std::fmt::Write as _;
 use std::path::Path;
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
@@ -12,6 +13,14 @@ use tonic::transport::Channel;
 
 use crate::error::StatusWrapExt;
 use crate::stream::check_trailers;
+
+fn hex_string(bytes: &[u8]) -> String {
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut encoded, "{byte:02x}").expect("writing to String cannot fail");
+    }
+    encoded
+}
 
 pub(crate) async fn import<F>(
     mut client: AdminServiceClient<Channel>,
@@ -40,7 +49,7 @@ where
     );
     let metadata = pb::LocalMetadata {
         manifest,
-        signature: signature.iter().map(|b| format!("{b:02x}")).collect(),
+        signature: hex_string(&signature),
     };
     let (send, receive) = mpsc::channel(2);
     send.send(pb::LocalImportRequest {

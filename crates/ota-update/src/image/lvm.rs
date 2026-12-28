@@ -54,6 +54,7 @@ impl Volume {
     }
 
     #[cfg(test)]
+    #[must_use]
     pub fn new(name: &str) -> Self {
         Self {
             lv_name: name.to_string(),
@@ -118,14 +119,14 @@ mod tests {
   }
         "#;
 
-        let volumes = parse_lvs_json(&output).unwrap();
+        let volumes = parse_lvs_json(output).unwrap();
         assert_eq!(volumes.len(), 3);
 
         let (slots, _) = Slot::from_volumes(volumes);
         assert_eq!(slots.len(), 2);
         assert_eq!(slots[0].kind(), Kind::Root);
         assert_eq!(
-            slots[0].version().as_deref(),
+            slots[0].version(),
             Some(&Version::new("1.2.3".into(), Some("deadbeef".into())))
         );
     }
@@ -136,13 +137,13 @@ mod tests {
         assert_eq!(
             vol.device_file().as_path(),
             std::path::Path::new("/dev/mapper/vg0-test")
-        )
+        );
     }
 
     #[test]
     fn rename_to() {
         let vol = Volume::new("test");
         let pipeline = vol.rename_to("swap");
-        assert_eq!(pipeline.format_shell(), "lvrename vg0 test swap")
+        assert_eq!(pipeline.format_shell(), "lvrename vg0 test swap");
     }
 }

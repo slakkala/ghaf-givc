@@ -147,6 +147,9 @@ impl Authorizer {
 
     /// # Errors
     /// Fails if the request is malformed or denied by policy.
+    ///
+    /// # Panics
+    /// Panics if the policy state lock is poisoned.
     pub fn authorize(
         &self,
         source: &str,
@@ -227,11 +230,7 @@ impl Authorizer {
         Ok(pool)
     }
 
-    fn request_context(
-        &self,
-        method: &MethodDescriptor,
-        body_bytes: &[u8],
-    ) -> Result<Value, Status> {
+    fn request_context(method: &MethodDescriptor, body_bytes: &[u8]) -> Result<Value, Status> {
         if method_is_streaming(method) {
             return Ok(serde_json::json!({}));
         }
@@ -243,8 +242,8 @@ impl Authorizer {
                 .data,
         )
         .map_err(|err| Status::internal(format!("failed to decode request body: {err}")))?;
-        let mut serialized = Vec::new();
-        let mut serializer = serde_json::Serializer::new(&mut serialized);
+        let mut json_bytes = Vec::new();
+        let mut serializer = serde_json::Serializer::new(&mut json_bytes);
         request
             .serialize_with_options(
                 &mut serializer,
@@ -255,7 +254,7 @@ impl Authorizer {
             .map_err(|err| {
                 Status::internal(format!("failed to map request to Cedar context: {err}"))
             })?;
-        serde_json::from_slice(&serialized).map_err(|err| {
+        serde_json::from_slice(&json_bytes).map_err(|err| {
             Status::internal(format!("failed to map request to Cedar context: {err}"))
         })
     }
@@ -294,7 +293,7 @@ impl RequestInterceptor for Authorizer {
             .await
             .map_err(|err| Status::internal(format!("failed to buffer request body: {err}")))?
             .to_bytes();
-        let context = self.request_context(&method, &body_bytes)?;
+        let context = Self::request_context(&method, &body_bytes)?;
         self.authorize(&source, path, context)?;
         Ok(HttpRequest::from_parts(
             parts,
@@ -323,15 +322,14 @@ mod tests {
     fn request_context_preserves_unit_name() {
         let authorizer: Authorizer = POLICY.parse().expect("authorizer");
         let method = descriptor(&authorizer, "/systemd.UnitControlService/StartApplication");
-        let context = authorizer
-            .request_context(
-                &method,
-                &frame(&givc_common::pb::systemd::AppUnitRequest {
-                    unit_name: "app-vm.service".to_owned(),
-                    args: vec!["--flag".to_owned()],
-                }),
-            )
-            .expect("context");
+        let context = Authorizer::request_context(
+            &method,
+            &frame(&givc_common::pb::systemd::AppUnitRequest {
+                unit_name: "app-vm.service".to_owned(),
+                args: vec!["--flag".to_owned()],
+            }),
+        )
+        .expect("context");
 
         assert_eq!(context["UnitName"], "app-vm.service");
     }
@@ -346,9 +344,7 @@ mod tests {
         };
         let framed = frame(&request);
 
-        let context = authorizer
-            .request_context(&method, &framed)
-            .expect("context");
+        let context = Authorizer::request_context(&method, &framed).expect("context");
 
         assert_eq!(context["UnitName"], "app-vm.service");
     }
@@ -381,39 +377,36 @@ mod tests {
     fn update_unary_request_context_matches_go_proto_names() {
         let authorizer: Authorizer = POLICY.parse().expect("authorizer");
 
-        let discover = authorizer
-            .request_context(
-                &descriptor(&authorizer, "/update.Update/Discover"),
-                &frame(&givc_common::pb::update::RegistryDiscoverRequest {
-                    reference: "ghaf-dev".to_owned(),
-                    insecure: true,
-                    credentials: None,
-                }),
-            )
-            .expect("discover context");
+        let discover = Authorizer::request_context(
+            &descriptor(&authorizer, "/update.Update/Discover"),
+            &frame(&givc_common::pb::update::RegistryDiscoverRequest {
+                reference: "ghaf-dev".to_owned(),
+                insecure: true,
+                credentials: None,
+            }),
+        )
+        .expect("discover context");
         assert_eq!(
             discover,
             serde_json::json!({"Reference": "ghaf-dev", "Insecure": true})
         );
 
-        let changelog = authorizer
-            .request_context(
-                &descriptor(&authorizer, "/update.Update/Changelog"),
-                &frame(&givc_common::pb::update::RegistryChangelogRequest {
-                    reference: "ghaf-dev".to_owned(),
-                    insecure: false,
-                    credentials: None,
-                }),
-            )
-            .expect("changelog context");
+        let changelog = Authorizer::request_context(
+            &descriptor(&authorizer, "/update.Update/Changelog"),
+            &frame(&givc_common::pb::update::RegistryChangelogRequest {
+                reference: "ghaf-dev".to_owned(),
+                insecure: false,
+                credentials: None,
+            }),
+        )
+        .expect("changelog context");
         assert_eq!(changelog, serde_json::json!({"Reference": "ghaf-dev"}));
 
-        let list = authorizer
-            .request_context(
-                &descriptor(&authorizer, "/update.Update/ListGenerations"),
-                &frame(&givc_common::pb::update::Empty {}),
-            )
-            .expect("list generations context");
+        let list = Authorizer::request_context(
+            &descriptor(&authorizer, "/update.Update/ListGenerations"),
+            &frame(&givc_common::pb::update::Empty {}),
+        )
+        .expect("list generations context");
         assert_eq!(list, serde_json::json!({}));
     }
 
@@ -432,8 +425,7 @@ mod tests {
             let path = format!("/update.Update/{method}");
             let descriptor = descriptor(&authorizer, &path);
             assert!(descriptor.is_server_streaming(), "{method} must stream");
-            let context = authorizer
-                .request_context(&descriptor, &request)
+            let context = Authorizer::request_context(&descriptor, &request)
                 .expect("streaming method context");
             assert_eq!(
                 context,
@@ -449,9 +441,7 @@ mod tests {
         let method = descriptor(&authorizer, "/policyadmin.PolicyAdmin/StreamPolicy");
         assert!(method.is_client_streaming());
 
-        let context = authorizer
-            .request_context(&method, &[])
-            .expect("streaming method context");
+        let context = Authorizer::request_context(&method, &[]).expect("streaming method context");
 
         assert_eq!(context, serde_json::json!({}));
     }

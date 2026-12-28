@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn test_unique_name() -> anyhow::Result<()> {
+    fn test_unique_name() {
         let r = Registry::new();
 
         let foo = "foo".to_string();
@@ -343,6 +343,5 @@ mod tests {
         // Integration test -- ensure all names are parsable
         assert!(parse_application_name(&name1).is_ok());
         assert!(parse_application_name(&name2).is_ok());
-        Ok(())
     }
 }

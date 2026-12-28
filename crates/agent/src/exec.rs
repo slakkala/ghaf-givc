@@ -89,16 +89,15 @@ impl pb::exec::exec_server::Exec for ExecService {
             .map_err(|err| Status::internal(err.to_string()))?
             .ok_or_else(|| Status::invalid_argument("failed to receive start command"))?;
 
-        let start = match first.command {
-            Some(pb::exec::command_request::Command::Start(start)) => start,
-            _ => {
-                return Err(Status::invalid_argument(
-                    "expected StartCommand, got something else",
-                ));
-            }
+        let Some(pb::exec::command_request::Command::Start(start)) = first.command else {
+            return Err(Status::invalid_argument(
+                "expected StartCommand, got something else",
+            ));
         };
 
-        let executable = self.resolve_command(&start.command).map_err(map_err)?;
+        let executable = self
+            .resolve_command(&start.command)
+            .map_err(|err| Status::permission_denied(err.to_string()))?;
 
         let (tx, rx) = mpsc::channel(32);
         let mut cmd = Command::new(executable);
@@ -243,11 +242,6 @@ async fn stream_reader<R, F>(
             _ => break,
         }
     }
-}
-
-fn map_err(err: anyhow::Error) -> Status {
-    // Command allowlist failures must remain permission errors.
-    Status::permission_denied(err.to_string())
 }
 
 #[cfg(test)]
@@ -480,15 +474,12 @@ mod tests {
         server.abort();
 
         assert!(pid > 0);
-        let events = match events {
-            Ok(events) => events,
-            Err(_) => {
-                let _ = nix::sys::signal::kill(
-                    nix::unistd::Pid::from_raw(pid),
-                    nix::sys::signal::Signal::SIGKILL,
-                );
-                panic!("signal was not forwarded to child process");
-            }
+        let Ok(events) = events else {
+            let _ = nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(pid),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+            panic!("signal was not forwarded to child process");
         };
         let Some(pb::exec::command_response::Event::Finished(finished)) = events.last() else {
             panic!("expected Finished event");

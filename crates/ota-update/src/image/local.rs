@@ -341,7 +341,7 @@ pub fn receive(
     check_id(id)?;
     let candidate = describe(metadata, id)?;
     fs::create_dir_all(shared)?;
-    let _reservation =
+    let reservation =
         crate::lock::UpdateLock::acquire(shared.join("receive.lock"), "local-reserve")?;
     recover_received(shared, false)?;
     let _lock = import_lock(shared, id)?;
@@ -359,7 +359,7 @@ pub fn receive(
     let temporary = tempfile::Builder::new()
         .prefix(&format!(".receiving-{id}-"))
         .tempdir_in(shared)?;
-    drop(_reservation);
+    drop(reservation);
     for artifact in &candidate.files {
         let mut file = File::create(temporary.path().join(&artifact.name))?;
         let copied = std::io::copy(&mut input.take(artifact.size), &mut file)?;

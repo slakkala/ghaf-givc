@@ -666,7 +666,7 @@ mod tests {
     #[test]
     fn select_artifact_bindings_returns_error_when_required_layer_missing() {
         let manifest = Manifest {
-            meta: Default::default(),
+            meta: std::collections::HashMap::default(),
             manifest_version: 2,
             system: "aarch64-linux".to_string(),
             target: "test-target".to_string(),
@@ -701,7 +701,7 @@ mod tests {
     #[test]
     fn select_artifact_bindings_requires_and_names_manifest_signature() {
         let manifest = Manifest {
-            meta: Default::default(),
+            meta: std::collections::HashMap::default(),
             manifest_version: 2,
             system: "aarch64-linux".to_string(),
             target: "test-target".to_string(),
@@ -779,7 +779,7 @@ mod tests {
         .await
         .expect("prune ok");
 
-        assert!(tokio::fs::try_exists(&d1).await.expect("exists d1") == false);
+        assert!(!tokio::fs::try_exists(&d1).await.expect("exists d1"));
         assert!(tokio::fs::try_exists(&d2).await.expect("exists d2"));
         assert!(tokio::fs::try_exists(&d3).await.expect("exists d3"));
 

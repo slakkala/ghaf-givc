@@ -145,12 +145,10 @@ mod tests {
     use super::{TaggedReference, UntaggedReference};
 
     #[test]
-    fn as_ref_and_into_inner_work() {
+    fn into_inner_works() {
         let untagged: UntaggedReference = "registry.example/repo".parse().expect("untagged");
         let tagged: TaggedReference = "registry.example/repo:v1".parse().expect("tagged");
 
-        let _borrowed_untagged = &untagged;
-        let _borrowed_tagged = &tagged;
         let _owned_untagged = untagged.into_inner();
         let _owned_tagged = tagged.into_inner();
     }

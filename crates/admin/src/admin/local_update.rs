@@ -77,7 +77,7 @@ async fn cleanup_import(
     }
 }
 
-pub async fn import(
+pub(super) async fn import(
     host: EndpointConfig,
     net: EndpointConfig,
     mut incoming: tonic::Streaming<pb::LocalImportRequest>,
@@ -217,7 +217,7 @@ async fn transfer(
     Ok(())
 }
 
-pub async fn install(
+pub(super) async fn install(
     host: EndpointConfig,
     request: pb::LocalCandidateRequest,
 ) -> anyhow::Result<Stream<pb::ImageInstallResponse>> {

@@ -210,7 +210,7 @@ async fn create_temp_policy_file(temp_dir: &Path) -> Result<PathBuf> {
             .await
         {
             Ok(_) => return Ok(path),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error.into()),
         }
     }
@@ -234,14 +234,14 @@ async fn copy_policy(src: &Path, dest: &Path) -> Result<()> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).await?;
     }
-    let mut dst = fs::OpenOptions::new()
+    let mut destination = fs::OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(true)
         .open(dest)
         .await?;
-    let mut src = fs::File::open(src).await?;
-    tokio::io::copy(&mut src, &mut dst).await?;
+    let mut source = fs::File::open(src).await?;
+    tokio::io::copy(&mut source, &mut destination).await?;
     Ok(())
 }
 

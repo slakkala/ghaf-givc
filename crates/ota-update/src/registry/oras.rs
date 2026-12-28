@@ -527,13 +527,13 @@ mod tests {
         let mut emitted = Vec::new();
 
         if let Some(value) = reporter.progress(PROGRESS_EVENT_STEP - 1) {
-            emitted.push(value)
+            emitted.push(value);
         }
         if let Some(value) = reporter.progress(PROGRESS_EVENT_STEP) {
-            emitted.push(value)
+            emitted.push(value);
         }
         if let Some(value) = reporter.progress(PROGRESS_EVENT_STEP * 2 + 7) {
-            emitted.push(value)
+            emitted.push(value);
         }
 
         assert_eq!(emitted, vec![PROGRESS_EVENT_STEP, PROGRESS_EVENT_STEP * 2]);
@@ -546,7 +546,8 @@ mod tests {
             .expect("clock")
             .as_nanos();
         let path = std::env::temp_dir().join(format!("ota-update-stream-{unique}"));
-        std::fs::write(&path, vec![0u8; PROGRESS_EVENT_STEP as usize + 1]).expect("write");
+        let step = usize::try_from(PROGRESS_EVENT_STEP).expect("progress step fits usize");
+        std::fs::write(&path, vec![0u8; step + 1]).expect("write");
         let file = tokio::fs::File::open(&path).await.expect("open");
         let (tx, rx) = unbounded();
 

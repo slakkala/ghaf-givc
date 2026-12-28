@@ -8,4 +8,4 @@ pub mod policyclient;
 pub mod registry;
 pub mod server;
 
-pub mod local_update;
+mod local_update;

@@ -67,6 +67,7 @@ impl RegistryEntry {
 
 #[cfg(test)]
 impl RegistryEntry {
+    #[must_use]
     pub fn dummy(n: String) -> Self {
         use givc_common::address::EndpointAddress;
         Self {

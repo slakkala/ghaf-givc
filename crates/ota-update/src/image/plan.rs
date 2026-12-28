@@ -301,8 +301,8 @@ mod tests {
             "bootctl set-oneshot ghaf-25.12.1-44cc41b403a2d323.efi",
         ];
 
-        let plan = Plan::install(&rt, &m, &Path::new("/sysupdate")).expect("install failed");
-        assert_eq!(plan.into_script(), expected)
+        let plan = Plan::install(&rt, &m, Path::new("/sysupdate")).expect("install failed");
+        assert_eq!(plan.into_script(), expected);
     }
 
     #[test]

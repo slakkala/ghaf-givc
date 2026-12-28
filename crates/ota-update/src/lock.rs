@@ -10,7 +10,7 @@ use std::path::Path;
 use anyhow::Context;
 
 pub(crate) struct UpdateLock {
-    _file: File,
+    file: File,
 }
 
 impl UpdateLock {
@@ -92,14 +92,14 @@ impl UpdateLock {
         // Keep the inode in place permanently. Unlinking a flock-style lock on
         // drop lets another process create and lock a different inode while a
         // waiter still holds a descriptor to the old one.
-        Ok(Self { _file: file })
+        Ok(Self { file })
     }
 }
 
 impl Drop for UpdateLock {
     fn drop(&mut self) {
         // A forked child can retain the file description until it execs.
-        let _ = self._file.unlock();
+        let _ = self.file.unlock();
     }
 }
 
@@ -124,7 +124,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("update.lock");
         let owner = UpdateLock::acquire(&path, "test").unwrap();
-        let inherited = owner._file.try_clone().unwrap();
+        let inherited = owner.file.try_clone().unwrap();
         assert!(UpdateLock::acquire(&path, "contender").is_err());
         drop(owner);
         let next = UpdateLock::acquire(&path, "next").unwrap();

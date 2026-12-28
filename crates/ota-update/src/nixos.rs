@@ -56,6 +56,30 @@ pub(crate) async fn read_nixos_version(path: &Path) -> anyhow::Result<NixosVersi
     }
 }
 
+/// Design defence:
+/// Looks a bit kludgy, but both `nixos-rebuild` and `nixos-rebuild-ng` do the same:
+/// take first filename from $toplevel/kernel-modules/lib/modules
+/// Questions:
+///   * Should inability to read/parse be hard fail or soft-fail
+///     (subsequently make `nixos_version` field optional)
+pub(crate) async fn read_kernel_version(toplevel: &Path) -> anyhow::Result<String> {
+    let mod_dir = toplevel.join("kernel-modules/lib/modules");
+
+    let mut dir = fs::read_dir(&mod_dir)
+        .await
+        .with_context(|| format!("while read_dir() on {path}", path = mod_dir.display()))?;
+
+    while let Some(entry) = dir.next_entry().await? {
+        if let Ok(name) = entry.file_name().into_string()
+            && KERNEL_RE.is_match(&name)
+        {
+            return Ok(name);
+        }
+    }
+
+    anyhow::bail!("Unable to find kernel version")
+}
+
 #[cfg(test)]
 mod tests {
     use super::read_nixos_version;
@@ -100,28 +124,4 @@ mod tests {
         assert_eq!(version.nixos_version, "26.11");
         fs::remove_dir_all(root).unwrap();
     }
-}
-
-/// Design defence:
-/// Looks a bit kludgy, but both `nixos-rebuild` and `nixos-rebuild-ng` do the same:
-/// take first filename from $toplevel/kernel-modules/lib/modules
-/// Questions:
-///   * Should inability to read/parse be hard fail or soft-fail
-///     (subsequently make `nixos_version` field optional)
-pub(crate) async fn read_kernel_version(toplevel: &Path) -> anyhow::Result<String> {
-    let mod_dir = toplevel.join("kernel-modules/lib/modules");
-
-    let mut dir = fs::read_dir(&mod_dir)
-        .await
-        .with_context(|| format!("while read_dir() on {path}", path = mod_dir.display()))?;
-
-    while let Some(entry) = dir.next_entry().await? {
-        if let Ok(name) = entry.file_name().into_string()
-            && KERNEL_RE.is_match(&name)
-        {
-            return Ok(name);
-        }
-    }
-
-    anyhow::bail!("Unable to find kernel version")
 }

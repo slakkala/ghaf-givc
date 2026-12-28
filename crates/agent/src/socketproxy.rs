@@ -588,7 +588,6 @@ mod tests {
                         address: "127.0.0.1".to_owned(),
                         ..Default::default()
                     },
-                    ..Default::default()
                 },
                 ..Default::default()
             },
@@ -645,9 +644,9 @@ mod tests {
         let config = AgentConfig {
             network: crate::config::NetworkConfig {
                 tls_config: Some(givc_client::endpoint::TlsConfig {
-                    ca_cert_file_path: Default::default(),
-                    cert_file_path: Default::default(),
-                    key_file_path: Default::default(),
+                    ca_cert_file_path: PathBuf::default(),
+                    cert_file_path: PathBuf::default(),
+                    key_file_path: PathBuf::default(),
                     tls_name: None,
                 }),
                 ..Default::default()

@@ -55,7 +55,7 @@ fn validate_reference_host(reference: &str, allow_nonlocal: bool) -> anyhow::Res
 fn credentials(args: &Args) -> anyhow::Result<RegistryCredentials> {
     if let Some(token) = &args.token {
         return Ok(RegistryCredentials::Bearer {
-            token: token.to_string(),
+            token: token.clone(),
         });
     }
     match (&args.username, &args.password) {

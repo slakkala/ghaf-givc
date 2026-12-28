@@ -1,20 +1,24 @@
 // SPDX-FileCopyrightText: 2026 TII (SSRC) and the Ghaf contributors
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::HashMap;
+
 use crate::image::group::SlotGroup;
 use crate::image::lvm::Volume;
 use crate::image::manifest::{File, Manifest};
 use crate::image::slot::Slot;
 
-pub fn slots(names: &[&str]) -> Vec<Slot> {
+#[must_use]
+pub(crate) fn slots(names: &[&str]) -> Vec<Slot> {
     let vols = names.iter().map(|n| Volume::new(n));
     let (slots, _unparsed) = Slot::from_volumes(vols);
     slots
 }
 
-pub fn manifest(version: &str, hash: &str) -> Manifest {
+#[must_use]
+pub(crate) fn manifest(version: &str, hash: &str) -> Manifest {
     Manifest {
-        meta: Default::default(),
+        meta: HashMap::default(),
         manifest_version: 2,
         system: "aarch64-linux".into(),
         target: "test-target".into(),
@@ -42,7 +46,8 @@ pub fn manifest(version: &str, hash: &str) -> Manifest {
     }
 }
 
-pub fn groups(names: &[&str]) -> Vec<SlotGroup> {
+#[must_use]
+pub(crate) fn groups(names: &[&str]) -> Vec<SlotGroup> {
     let vols = names.iter().map(|n| Volume::new(n));
     let (slots, _unparsed) = Slot::from_volumes(vols);
     SlotGroup::group_volumes(slots, Vec::new()).unwrap()

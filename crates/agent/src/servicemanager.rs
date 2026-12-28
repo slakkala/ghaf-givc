@@ -182,31 +182,39 @@ where
         }
     }
 
-    pub async fn get_unit_status(&self, name: String) -> Result<Snapshot> {
+    async fn get_unit_status(&self, name: String) -> Result<Snapshot> {
         self.ensure_whitelisted(&name)?;
         self.backend.get_unit_snapshot(name).await
     }
 
+    /// # Errors
+    /// Fails if the unit is not allowed or cannot be restarted or queried.
     pub async fn start_unit(&self, name: String) -> Result<Snapshot> {
         self.restart_then_snapshot(name).await
     }
 
+    /// # Errors
+    /// Fails if the unit is not allowed or cannot be stopped.
     pub async fn stop_unit(&self, name: String) -> Result<Snapshot> {
         self.stop_then_snapshot(name).await
     }
 
+    /// # Errors
+    /// Fails if the unit is not allowed or cannot be killed.
     pub async fn kill_unit(&self, name: String) -> Result<Snapshot> {
         self.kill_then_snapshot(name).await
     }
 
-    pub async fn freeze_unit(&self, name: String) -> Result<Snapshot> {
+    async fn freeze_unit(&self, name: String) -> Result<Snapshot> {
         self.freeze_then_snapshot(name).await
     }
 
-    pub async fn thaw_unit(&self, name: String) -> Result<Snapshot> {
+    async fn thaw_unit(&self, name: String) -> Result<Snapshot> {
         self.thaw_then_snapshot(name).await
     }
 
+    /// # Errors
+    /// Fails if the unit is not allowed, inactive, or lacks a usable process ID.
     pub async fn monitor_unit(
         &self,
         name: String,
@@ -246,6 +254,8 @@ where
         Ok(tokio_stream::wrappers::ReceiverStream::new(rx))
     }
 
+    /// # Errors
+    /// Fails if the application request is invalid or systemd cannot start it.
     pub async fn start_application(
         &self,
         service_name: String,
@@ -272,6 +282,8 @@ where
             .await
     }
 
+    /// # Errors
+    /// Fails if the application is unknown or its name or arguments are invalid.
     pub fn resolve_application_request(
         &self,
         service_name: String,

@@ -26,6 +26,7 @@ pub struct Runtime {
 
 /// Well-known params from kernel /proc/cmdline
 #[derive(Debug, Clone)]
+#[cfg_attr(test, derive(Default))]
 pub struct KernelParams {
     store_hash: Option<String>,
     pub revision: Option<String>,
@@ -678,15 +679,6 @@ impl KernelParams {
 }
 
 #[cfg(test)]
-impl Default for KernelParams {
-    fn default() -> Self {
-        Self {
-            revision: None,
-            store_hash: None,
-        }
-    }
-}
-
 #[cfg(test)]
 impl Default for Runtime {
     fn default() -> Self {
@@ -710,7 +702,7 @@ mod tests {
     #[test]
     fn groups_root_and_verity_into_single_slot() {
         let rt = Runtime {
-            slotgroups: groups(&vec![
+            slotgroups: groups(&[
                 "root_1.2.3_deadbeefdeadbeef",
                 "verity_1.2.3_deadbeefdeadbeef",
             ]),
@@ -722,7 +714,7 @@ mod tests {
 
         let g = &groups[0];
         assert_eq!(
-            g.version().as_deref(),
+            g.version(),
             Some(&Version::new(
                 "1.2.3".into(),
                 Some("deadbeefdeadbeef".into())
@@ -736,7 +728,7 @@ mod tests {
     #[test]
     fn empty_slot_is_grouped() {
         let rt = Runtime {
-            slotgroups: groups(&vec!["root_empty_01", "verity_empty_01"]),
+            slotgroups: groups(&["root_empty_01", "verity_empty_01"]),
             ..Runtime::default()
         };
 
@@ -745,14 +737,14 @@ mod tests {
 
         let g = &groups[0];
         assert_eq!(g.version(), None);
-        assert_eq!(g.empty_id().as_deref(), Some("01"));
+        assert_eq!(g.empty_id(), Some("01"));
     }
 
     // broken slot (only root)
     #[test]
     fn broken_slot_with_only_root_is_preserved() {
         let rt = Runtime {
-            slotgroups: groups(&vec!["root_2.0.0_abcdabcdabcdabcd"]),
+            slotgroups: groups(&["root_2.0.0_abcdabcdabcdabcd"]),
             ..Runtime::default()
         };
 
@@ -768,7 +760,7 @@ mod tests {
     fn non_slot_volumes_are_ignored() {
         let rt = Runtime {
             volumes: vec![Volume::new("swap"), Volume::new("home")],
-            slotgroups: groups(&vec!["root_1.0.0_aaaaaaaaaaaaaaaa"]),
+            slotgroups: groups(&["root_1.0.0_aaaaaaaaaaaaaaaa"]),
             ..Runtime::default()
         };
 
@@ -779,7 +771,7 @@ mod tests {
     #[test]
     fn multiple_slots_are_grouped_separately() {
         let rt = Runtime {
-            slotgroups: groups(&vec![
+            slotgroups: groups(&[
                 "root_1.0.0_aaaaaaaaaaaaaaaa",
                 "verity_1.0.0_aaaaaaaaaaaaaaaa",
                 "root_2.0.0_bbbbbbbbbbbbbbbb",
@@ -794,14 +786,14 @@ mod tests {
 
         assert_eq!(groups.len(), 2);
         assert_eq!(
-            groups[0].version().as_deref(),
+            groups[0].version(),
             Some(&Version::new(
                 "1.0.0".into(),
                 Some("aaaaaaaaaaaaaaaa".into())
             ))
         );
         assert_eq!(
-            groups[1].version().as_deref(),
+            groups[1].version(),
             Some(&Version::new(
                 "2.0.0".into(),
                 Some("bbbbbbbbbbbbbbbb".into())
@@ -812,7 +804,7 @@ mod tests {
     #[test]
     fn legacy_slot_is_grouped_correctly() {
         let rt = Runtime {
-            slotgroups: groups(&vec!["root_0"]),
+            slotgroups: groups(&["root_0"]),
             ..Runtime::default()
         };
 
@@ -825,7 +817,7 @@ mod tests {
 
     #[test]
     fn select_slot_noop_if_version_already_installed() {
-        let mut installed = groups(&vec![
+        let mut installed = groups(&[
             "root_1.2.3_deadbeefdeadbeef",
             "verity_1.2.3_deadbeefdeadbeef",
         ]);
@@ -855,7 +847,7 @@ mod tests {
     #[test]
     fn select_empty_slot_pair() {
         let rt = Runtime {
-            slotgroups: groups(&vec![
+            slotgroups: groups(&[
                 "root_1.0.0_aaaaaaaaaaaaaaaa",
                 "verity_1.0.0_aaaaaaaaaaaaaaaa",
                 "root_empty_01",
@@ -881,7 +873,7 @@ mod tests {
     #[test]
     fn incomplete_non_staging_slot_is_not_selected() {
         let rt = Runtime {
-            slotgroups: groups(&vec![
+            slotgroups: groups(&[
                 "root_1.0.0_aaaaaaaaaaaaaaaa",
                 "verity_1.0.0_aaaaaaaaaaaaaaaa",
                 "root_empty_01",
@@ -905,7 +897,7 @@ mod tests {
     #[test]
     fn completes_root_only_staging_slot_after_power_cut() {
         let rt = Runtime {
-            slotgroups: groups(&vec![
+            slotgroups: groups(&[
                 "root_1.0.0_aaaaaaaaaaaaaaaa",
                 "verity_1.0.0_aaaaaaaaaaaaaaaa",
                 "root_staging_0",
@@ -942,7 +934,7 @@ mod tests {
     #[test]
     fn completes_verity_only_staging_slot_after_power_cut() {
         let rt = Runtime {
-            slotgroups: groups(&vec![
+            slotgroups: groups(&[
                 "root_1.0.0_aaaaaaaaaaaaaaaa",
                 "verity_1.0.0_aaaaaaaaaaaaaaaa",
                 "verity_staging_0",
@@ -979,7 +971,7 @@ mod tests {
     #[test]
     fn rejects_more_than_two_storage_slots() {
         let rt = Runtime {
-            slotgroups: groups(&vec![
+            slotgroups: groups(&[
                 "root_1.0.0_aaaaaaaaaaaaaaaa",
                 "verity_1.0.0_aaaaaaaaaaaaaaaa",
                 "root_empty_01",
@@ -1025,7 +1017,10 @@ mod tests {
 
         // Should have lvcreate steps
         assert_eq!(pre_steps.len(), 2, "expected 2 lvcreate steps");
-        let cmds: Vec<_> = pre_steps.iter().map(|s| s.format_shell()).collect();
+        let cmds: Vec<_> = pre_steps
+            .iter()
+            .map(super::super::pipeline::Pipeline::format_shell)
+            .collect();
         assert!(
             cmds[0].contains("lvcreate"),
             "first step should be lvcreate for root: {}",
@@ -1051,7 +1046,7 @@ mod tests {
     #[test]
     fn reuses_the_inactive_slot_when_both_slots_exist() {
         let rt = Runtime {
-            slotgroups: groups(&vec![
+            slotgroups: groups(&[
                 "root_1.0.0_aaaaaaaaaaaaaaaa",
                 "verity_1.0.0_aaaaaaaaaaaaaaaa",
                 "root_2.0.0_bbbbbbbbbbbbbbbb",
@@ -1196,7 +1191,7 @@ mod tests {
         big_verity.lv_size_bytes = Some(60_000_000); // Exactly the manifest verity size
 
         let (slots, _) = Slot::from_volumes(vec![big_root, big_verity]);
-        let mut slotgroups = groups(&vec![
+        let mut slotgroups = groups(&[
             "root_1.0.0_aaaaaaaaaaaaaaaa",
             "verity_1.0.0_aaaaaaaaaaaaaaaa",
         ]);
@@ -1225,7 +1220,7 @@ mod tests {
     #[test]
     fn find_slot() {
         let rt = Runtime {
-            slotgroups: groups(&vec![
+            slotgroups: groups(&[
                 "root_1.0.0_aaaaaaaaaaaaaaaa",
                 "verity_1.0.0_aaaaaaaaaaaaaaaa",
                 "root_empty_01",
@@ -1235,13 +1230,13 @@ mod tests {
         };
         let version = Version::new("1.0.0".into(), Some("aaaaaaaaaaaaaaaa".into()));
         let group = rt.find_slot_group(&version).expect("find");
-        println!("{group:?}")
+        println!("{group:?}");
     }
 
     #[test]
     fn detects_legacy_active_slot() {
         let rt = Runtime {
-            slotgroups: groups(&vec!["root_1.0.0", "verity_1.0.0"]),
+            slotgroups: groups(&["root_1.0.0", "verity_1.0.0"]),
             ..Runtime::default()
         };
 
@@ -1260,7 +1255,7 @@ mod tests {
         let cmdline = format!(
             "{CMDLINE_ARG_NAME}={expected_storehash} {GHAF_REVISION_NAME}={expected_revision}"
         );
-        assert!(KernelParams::from_cmdline(&cmdline).is_err())
+        assert!(KernelParams::from_cmdline(&cmdline).is_err());
     }
 
     #[test]
@@ -1271,6 +1266,6 @@ mod tests {
         let cmdline = format!(
             "{CMDLINE_ARG_NAME}={expected_storehash} {GHAF_REVISION_NAME}={expected_revision}"
         );
-        assert!(KernelParams::from_cmdline(&cmdline).is_err())
+        assert!(KernelParams::from_cmdline(&cmdline).is_err());
     }
 }
