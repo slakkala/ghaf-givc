@@ -356,8 +356,13 @@ impl pb::eventproxy::event_service_server::EventService for EventProxyServer {
         loop {
             match stream.next().await {
                 Some(Ok(event)) => {
-                    let input_event =
-                        InputEvent::new(event.r#type as u16, event.code as u16, event.value);
+                    let Ok(ev_type) = u16::try_from(event.r#type) else {
+                        continue;
+                    };
+                    let Ok(ev_code) = u16::try_from(event.code) else {
+                        continue;
+                    };
+                    let input_event = InputEvent::new(ev_type, ev_code, event.value);
                     if is_syn_report(&input_event) {
                         frame.push(input_event);
                         for completed_frame in split_event_frames(&frame) {

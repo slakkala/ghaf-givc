@@ -26,7 +26,8 @@ pub fn check_name(name: impl AsRef<OsStr>) -> anyhow::Result<()> {
             && bytes
                 .iter()
                 .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(b)),
-        "invalid bundle filename: {name:?}"
+        "invalid bundle filename: {}",
+        name.display(),
     );
     Ok(())
 }

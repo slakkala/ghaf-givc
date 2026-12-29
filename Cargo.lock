@@ -1530,6 +1530,7 @@ dependencies = [
  "async-channel",
  "gethostname",
  "givc-common",
+ "hex",
  "hyper-util",
  "tokio",
  "tokio-stream",

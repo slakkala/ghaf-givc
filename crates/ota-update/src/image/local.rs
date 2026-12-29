@@ -20,6 +20,7 @@ use super::signature::verify_detached;
 
 pub const PRIVATE: &str = "/persist/ota-local";
 pub const SHARED: &str = "/persist/sysupdate/local";
+pub const GROUP_OTHER_MASK: u32 = 0o077;
 
 // Bound abandoned uploads even when the GUI loses the opaque candidate ID.
 const MAX_IMPORTS: usize = 2;
@@ -135,7 +136,7 @@ fn private_dir(path: &Path) -> anyhow::Result<()> {
         .create(path)?;
     let file = directory(path)?;
     ensure!(
-        file.metadata()?.permissions().mode() & 0o077 == 0,
+        file.metadata()?.permissions().mode() & GROUP_OTHER_MASK == 0,
         "update directory must be private: {}",
         path.display()
     );

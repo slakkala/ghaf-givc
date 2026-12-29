@@ -9,6 +9,7 @@ version = "0.0.1"
 [dependencies]
 anyhow.workspace = true
 async-channel.workspace = true
+hex = "0"
 hyper-util = "0.1"
 tokio-stream.workspace = true
 tokio = { workspace = true, features = [

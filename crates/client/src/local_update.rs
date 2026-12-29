@@ -4,7 +4,6 @@
 use anyhow::{Context, ensure};
 use givc_common::pb::{admin_service_client::AdminServiceClient, update as pb};
 use givc_common::update_bundle::{CHUNK_SIZE, MAX_MANIFEST, directory, read_bounded, regular_file};
-use std::fmt::Write as _;
 use std::path::Path;
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
@@ -13,14 +12,6 @@ use tonic::transport::Channel;
 
 use crate::error::StatusWrapExt;
 use crate::stream::check_trailers;
-
-fn hex_string(bytes: &[u8]) -> String {
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        write!(&mut encoded, "{byte:02x}").expect("writing to String cannot fail");
-    }
-    encoded
-}
 
 pub(crate) async fn import<F>(
     mut client: AdminServiceClient<Channel>,
@@ -49,7 +40,7 @@ where
     );
     let metadata = pb::LocalMetadata {
         manifest,
-        signature: hex_string(&signature),
+        signature: hex::encode(&signature),
     };
     let (send, receive) = mpsc::channel(2);
     send.send(pb::LocalImportRequest {
@@ -77,7 +68,7 @@ where
     on_progress(admission).await;
     let upload = async {
         let mut buffer = vec![0u8; CHUNK_SIZE];
-        for artifact in candidate.files {
+        for artifact in &candidate.files {
             let file = regular_file(&parent, &artifact.name)?;
             ensure!(
                 file.metadata()?.len() == artifact.size,
@@ -87,7 +78,10 @@ where
             let mut file = tokio::fs::File::from_std(file);
             let mut remaining = artifact.size;
             while remaining != 0 {
-                let limit = remaining.min(CHUNK_SIZE as u64) as usize;
+                let limit = remaining
+                    .min(CHUNK_SIZE.try_into().context("chunk size exceeds u64")?)
+                    .try_into()
+                    .context("read limit exceeds usize")?;
                 let count = file.read(&mut buffer[..limit]).await?;
                 ensure!(count != 0, "artifact truncated: {}", artifact.name);
                 send.send(pb::LocalImportRequest {
