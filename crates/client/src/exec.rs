@@ -11,7 +11,7 @@ use crate::endpoint::EndpointConfig;
 use crate::stream::check_trailers;
 use givc_common::pb::exec::command_request::Command;
 use givc_common::pb::exec::command_response::Event;
-use givc_common::pb::exec::{CommandIo, CommandRequest, StartCommand};
+use givc_common::pb::exec::{CommandIo, StartCommand};
 
 type CommandIO = CommandIo; // Just for sense of prettyness
 type Client = givc_common::pb::exec::exec_client::ExecClient<Channel>;
@@ -61,13 +61,7 @@ impl ExecClient {
             role,
         };
 
-        // Create a streaming request
-        let request_stream = tokio_stream::once(
-            // Send the StartCommand
-            CommandRequest {
-                command: Some(Command::Start(start_command)),
-            },
-        );
+        let request_stream = tokio_stream::once(Command::Start(start_command).into());
 
         // Open the request stream and capture responses
         let mut response = self

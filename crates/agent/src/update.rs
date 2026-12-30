@@ -428,24 +428,21 @@ enum PullOutput {
 }
 
 fn parse_pull_line(line: &str) -> Option<RegistryPullResponse> {
+    use update::registry_pull_response::Update;
+
     // FIXME: Temporary compatibility with ota-update's mixed text/JSONL stdout, matching Go.
     let output = serde_json::from_str(line).ok()?;
 
     match output {
         PullOutput::Event(PullEvent::Ignored) => None,
-        PullOutput::Event(event) => Some(RegistryPullResponse {
-            update: Some(update::registry_pull_response::Update::Progress(
-                event.into(),
-            )),
-        }),
-        PullOutput::Result(result) => Some(RegistryPullResponse {
-            update: Some(update::registry_pull_response::Update::Result(
-                update::RegistryPullResult {
-                    output_dir: result.output_dir,
-                    manifest_path: result.manifest_path,
-                },
-            )),
-        }),
+        PullOutput::Event(event) => Some(Update::Progress(event.into()).into()),
+        PullOutput::Result(result) => Some(
+            Update::Result(update::RegistryPullResult {
+                output_dir: result.output_dir,
+                manifest_path: result.manifest_path,
+            })
+            .into(),
+        ),
     }
 }
 

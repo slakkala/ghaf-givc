@@ -103,16 +103,7 @@ impl Event {
     pub fn into_initial(items: Vec<QueryResult>) -> pb::WatchItem {
         let values = items.into_iter().map(Into::into).collect();
         let init = pb::QueryListResponse { list: values };
-        pb::WatchItem {
-            status: Some(Status::Initial(init)),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn watch_item(status: Status) -> pb::WatchItem {
-        pb::WatchItem {
-            status: Some(status),
-        }
+        Status::Initial(init).into()
     }
 }
 
@@ -135,9 +126,9 @@ impl TryFrom<pb::WatchItem> for Event {
 impl From<Event> for pb::WatchItem {
     fn from(val: Event) -> Self {
         match val {
-            Event::UnitRegistered(value) => Event::watch_item(Status::Added(value.into())),
-            Event::UnitStatusChanged(value) => Event::watch_item(Status::Updated(value.into())),
-            Event::UnitShutdown(value) => Event::watch_item(Status::Removed(value.into())),
+            Event::UnitRegistered(value) => Status::Added(value.into()).into(),
+            Event::UnitStatusChanged(value) => Status::Updated(value.into()).into(),
+            Event::UnitShutdown(value) => Status::Removed(value.into()).into(),
         }
     }
 }

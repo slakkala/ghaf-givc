@@ -228,6 +228,7 @@ async fn stream_reader<R, F>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pb::exec::command_request::Command;
     use std::collections::HashMap;
     use std::os::unix::fs::PermissionsExt;
     use tokio::net::TcpListener;
@@ -261,18 +262,17 @@ mod tests {
             .unwrap();
         let (request_tx, request_rx) = mpsc::channel(8);
         request_tx
-            .send(pb::exec::CommandRequest {
-                command: Some(pb::exec::command_request::Command::Start(
-                    pb::exec::StartCommand {
-                        command: command.to_owned(),
-                        arguments,
-                        working_directory: None,
-                        env_vars,
-                        stdin,
-                        role: None,
-                    },
-                )),
-            })
+            .send(
+                Command::Start(pb::exec::StartCommand {
+                    command: command.to_owned(),
+                    arguments,
+                    working_directory: None,
+                    env_vars,
+                    stdin,
+                    role: None,
+                })
+                .into(),
+            )
             .await
             .unwrap();
         let response = client
@@ -440,11 +440,7 @@ mod tests {
             event => panic!("expected Started, got {event:?}"),
         };
         request_tx
-            .send(pb::exec::CommandRequest {
-                command: Some(pb::exec::command_request::Command::Signal(
-                    pb::exec::SignalCommand { signal: 15 },
-                )),
-            })
+            .send(Command::Signal(pb::exec::SignalCommand { signal: 15 }).into())
             .await
             .unwrap();
         let events = tokio::time::timeout(

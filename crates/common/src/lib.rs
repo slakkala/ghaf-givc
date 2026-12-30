@@ -19,9 +19,25 @@ pub mod pb {
     #![allow(clippy::doc_markdown)]
     pub mod admin {
         tonic::include_proto!("admin");
+
+        impl From<watch_item::Status> for WatchItem {
+            fn from(status: watch_item::Status) -> Self {
+                Self {
+                    status: Some(status),
+                }
+            }
+        }
     }
     pub mod exec {
         tonic::include_proto!("exec");
+
+        impl From<command_request::Command> for CommandRequest {
+            fn from(command: command_request::Command) -> Self {
+                Self {
+                    command: Some(command),
+                }
+            }
+        }
 
         impl From<command_response::Event> for CommandResponse {
             fn from(event: command_response::Event) -> Self {
@@ -51,6 +67,14 @@ pub mod pb {
     pub mod update {
         use serde::{Deserialize, Serialize};
         tonic::include_proto!("update");
+
+        impl From<registry_pull_response::Update> for RegistryPullResponse {
+            fn from(update: registry_pull_response::Update) -> Self {
+                Self {
+                    update: Some(update),
+                }
+            }
+        }
 
         impl From<local_import_request::Payload> for LocalImportRequest {
             fn from(payload: local_import_request::Payload) -> Self {
