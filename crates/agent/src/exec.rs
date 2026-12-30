@@ -78,13 +78,6 @@ fn is_executable(path: &Path) -> bool {
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
-#[allow(clippy::unnecessary_wraps)]
-fn event_response<E>(
-    event: pb::exec::command_response::Event,
-) -> Result<pb::exec::CommandResponse, E> {
-    Ok(pb::exec::CommandResponse { event: Some(event) })
-}
-
 #[tonic::async_trait]
 impl pb::exec::exec_server::Exec for ExecService {
     type RunCommandStream = ReceiverStream<Result<pb::exec::CommandResponse, Status>>;
@@ -137,9 +130,7 @@ impl pb::exec::exec_server::Exec for ExecService {
         let mut stdin_pipe = child.stdin.take();
 
         let _ = tx
-            .send(event_response(Event::Started(pb::exec::StartedEvent {
-                pid,
-            })))
+            .send(Ok(Event::Started(pb::exec::StartedEvent { pid }).into()))
             .await;
 
         let mut reader_tasks = Vec::new();
@@ -200,9 +191,9 @@ impl pb::exec::exec_server::Exec for ExecService {
                 Err(_) => 1,
             };
             let _ = tx
-                .send(event_response(Event::Finished(pb::exec::FinishedEvent {
-                    return_code,
-                })))
+                .send(Ok(
+                    Event::Finished(pb::exec::FinishedEvent { return_code }).into()
+                ))
                 .await;
         });
 
@@ -223,9 +214,10 @@ async fn stream_reader<R, F>(
         match reader.read(&mut buffer).await {
             Ok(n) if n > 0 => {
                 let _ = tx
-                    .send(event_response(make_event(pb::exec::CommandIo {
+                    .send(Ok(make_event(pb::exec::CommandIo {
                         payload: buffer[..n].to_vec(),
-                    })))
+                    })
+                    .into()))
                     .await;
             }
             _ => break,

@@ -22,6 +22,12 @@ pub mod pb {
     }
     pub mod exec {
         tonic::include_proto!("exec");
+
+        impl From<command_response::Event> for CommandResponse {
+            fn from(event: command_response::Event) -> Self {
+                Self { event: Some(event) }
+            }
+        }
     }
     #[allow(clippy::doc_markdown)]
     pub mod locale {
