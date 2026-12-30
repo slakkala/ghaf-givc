@@ -8,7 +8,7 @@ use crate::error::StatusWrapExt;
 use givc_common::pb;
 use givc_common::pb::update::Generation;
 
-type Client = givc_common::pb::update::update_client::UpdateClient<Channel>;
+type Client = pb::update::update_client::UpdateClient<Channel>;
 
 /// `UpdateClient` struct for interacting with the update gRPC server
 pub struct UpdateClient {

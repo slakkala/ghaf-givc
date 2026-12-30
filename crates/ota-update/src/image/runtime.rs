@@ -1017,10 +1017,7 @@ mod tests {
 
         // Should have lvcreate steps
         assert_eq!(pre_steps.len(), 2, "expected 2 lvcreate steps");
-        let cmds: Vec<_> = pre_steps
-            .iter()
-            .map(super::super::pipeline::Pipeline::format_shell)
-            .collect();
+        let cmds: Vec<_> = pre_steps.iter().map(Pipeline::format_shell).collect();
         assert!(
             cmds[0].contains("lvcreate"),
             "first step should be lvcreate for root: {}",

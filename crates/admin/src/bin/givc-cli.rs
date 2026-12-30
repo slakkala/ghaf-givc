@@ -113,7 +113,7 @@ enum UpdateSub {
     },
     Import {
         #[arg(long)]
-        manifest: std::path::PathBuf,
+        manifest: PathBuf,
         #[arg(long, alias = "json")]
         as_json: bool,
     },
@@ -545,7 +545,7 @@ async fn sysinfo(admin: AdminClient) -> anyhow::Result<()> {
 }
 
 #[tokio::main]
-async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     givc::trace_init()?;
 
     let cli = Cli::parse();

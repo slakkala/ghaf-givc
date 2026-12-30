@@ -22,7 +22,7 @@ fn is_expected_miss(err: &anyhow::Error) -> bool {
     err.downcast_ref::<NotRegistered>().is_some()
 }
 
-pub(crate) fn wrap_error(any_err: anyhow::Error) -> tonic::Status {
+pub(crate) fn wrap_error(any_err: anyhow::Error) -> Status {
     // Preserve upstream RPC semantics, including denial and deadline codes.
     let any_err = match any_err.downcast::<Status>() {
         Ok(status) => return status,
@@ -57,11 +57,11 @@ pub(crate) fn wrap_error(any_err: anyhow::Error) -> tonic::Status {
 
 pub(crate) trait WrapError<T> {
     #[allow(clippy::result_large_err)]
-    fn wrap_error(self) -> Result<T, tonic::Status>;
+    fn wrap_error(self) -> Result<T, Status>;
 }
 
 impl<T> WrapError<T> for Result<T, anyhow::Error> {
-    fn wrap_error(self) -> Result<T, tonic::Status> {
+    fn wrap_error(self) -> Result<T, Status> {
         self.map_err(wrap_error)
     }
 }
@@ -73,7 +73,7 @@ impl<T> WrapError<T> for Result<T, anyhow::Error> {
 pub async fn escalate<T, R>(
     req: tonic::Request<T>,
     fun: impl AsyncFnOnce(T) -> anyhow::Result<R>,
-) -> Result<tonic::Response<R>, tonic::Status> {
+) -> Result<Response<R>, Status> {
     let result = fun(req.into_inner()).await;
     result.map(Response::new).wrap_error()
 }

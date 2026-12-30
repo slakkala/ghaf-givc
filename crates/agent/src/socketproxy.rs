@@ -347,7 +347,7 @@ async fn start_socket_proxy_service(
         .with_context(|| format!("unable to bind socket-proxy listener {listen_addr:?}"))?;
         let grpc_service = SocketProxyServerServer::new(socket_service.clone());
         let reflection = ReflectionBuilder::configure()
-            .register_encoded_file_descriptor_set(givc_common::pb::reflection::SOCKET_DESCRIPTOR)
+            .register_encoded_file_descriptor_set(pb::reflection::SOCKET_DESCRIPTOR)
             .build_v1()?;
         let mut server = Server::builder().layer(RequestInterceptorLayer::new(
             AgentInterceptor::from_config(config)?,
@@ -702,7 +702,7 @@ mod tests {
             SocketProxyService::new(backend_path.clone().into(), true, remote_shutdown)
                 .await
                 .expect("service");
-        let remote_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        let remote_listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("gRPC listener");
         let remote_addr = remote_listener.local_addr().expect("gRPC address");
@@ -768,7 +768,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_interrupts_remote_retry_wait() {
         let socket_path = test_socket_path("cancel-retry");
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("reserve an unused remote port");
         let port = listener.local_addr().expect("remote address").port();

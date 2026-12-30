@@ -85,7 +85,7 @@ pub struct PushResult {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PruneOptions {
-    pub destination_root: std::path::PathBuf,
+    pub destination_root: PathBuf,
 }
 
 pub(crate) async fn discover_updates(

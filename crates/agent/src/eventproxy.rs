@@ -596,7 +596,7 @@ async fn finish_event_reader_and_rpc<F, T>(
     shutdown: &mut crate::runtime::AgentShutdown,
 ) -> Result<Option<T>>
 where
-    F: std::future::Future<Output = std::result::Result<T, Status>>,
+    F: Future<Output = tonic::Result<T>>,
 {
     tokio::pin!(rpc);
     let mut reader_result = None;

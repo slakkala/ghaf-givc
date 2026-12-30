@@ -346,7 +346,7 @@ fn file_stream_with_progress(
 
 async fn cancelable<T, F>(ct: Option<&CancellationToken>, future: F) -> anyhow::Result<T>
 where
-    F: std::future::Future<Output = anyhow::Result<T>>,
+    F: Future<Output = anyhow::Result<T>>,
 {
     if let Some(ct) = ct {
         tokio::select! {

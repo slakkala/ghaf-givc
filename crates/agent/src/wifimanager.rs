@@ -224,7 +224,7 @@ impl NetworkManagerBackend {
 
 async fn wait_for_activation_with_timeout<F>(future: F, timeout: Duration) -> Result<()>
 where
-    F: std::future::Future<Output = Result<()>>,
+    F: Future<Output = Result<()>>,
 {
     tokio::time::timeout(timeout, future)
         .await

@@ -315,7 +315,7 @@ async fn bind_listener_with_retry(listen: &ListenerAddress) -> Result<Listener> 
             Ok(listener) => return Ok(listener),
             Err(err) if attempt + 1 < LISTENER_RETRIES => {
                 tracing::warn!(addr = %listen, error = %err, "error starting listener for GRPC server, retrying");
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
             Err(err) => return Err(err.into()),
         }
@@ -636,7 +636,7 @@ mod tests {
             }
         });
         assert_eq!(
-            tokio::time::timeout(std::time::Duration::from_millis(50), accepted.next())
+            tokio::time::timeout(Duration::from_millis(50), accepted.next())
                 .await
                 .expect("later TLS handshake must not wait for earlier one"),
             Some(1)
@@ -646,7 +646,7 @@ mod tests {
     #[tokio::test]
     async fn stalled_tls_handshake_times_out() {
         let result = timeout_tls_handshake(
-            std::time::Duration::from_millis(1),
+            Duration::from_millis(1),
             std::future::pending::<io::Result<()>>(),
         )
         .await;
@@ -667,10 +667,9 @@ mod tests {
         let address = ListenerAddress::Path(socket.clone());
         let listener = bind_listener_with_retry(&address).await.unwrap();
         let client = tokio::net::UnixStream::connect(&socket).await.unwrap();
-        let accepted =
-            tokio::time::timeout(std::time::Duration::from_secs(1), listener.into_future())
-                .await
-                .expect("listener should accept the client");
+        let accepted = tokio::time::timeout(Duration::from_secs(1), listener.into_future())
+            .await
+            .expect("listener should accept the client");
         assert!(accepted.0.expect("incoming connection").is_ok());
         drop(client);
         let _ = std::fs::remove_file(socket);

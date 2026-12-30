@@ -53,11 +53,11 @@ impl<'a> TryFrom<&'a [u8]> for GrpcFrame<'a> {
 
     fn try_from(data: &'a [u8]) -> Result<Self, Self::Error> {
         let (compressed, data) = data
-            .split_at_checked(core::mem::size_of::<u8>())
+            .split_at_checked(size_of::<u8>())
             .context("data too short")?;
         ensure!(compressed[0] == 0, "compressed gRPC unsupported");
         let (len, data) = data
-            .split_at_checked(core::mem::size_of::<u32>())
+            .split_at_checked(size_of::<u32>())
             .context("data too short")?;
         let len = u32::from_be_bytes(len.try_into().unwrap());
         ensure!(data.len() == len as usize, "data length mismatch");
@@ -103,16 +103,13 @@ fn parse_grpc_method(full_method: &str) -> Result<GrpcMethod<'_>, Status> {
     })
 }
 
-fn method_descriptor(
-    pool: &DescriptorPool,
-    method: GrpcMethod,
-) -> Option<prost_reflect::MethodDescriptor> {
+fn method_descriptor(pool: &DescriptorPool, method: GrpcMethod) -> Option<MethodDescriptor> {
     pool.get_service_by_name(method.service_name)?
         .methods()
         .find(|candidate| candidate.name() == method.method_name)
 }
 
-fn method_is_streaming(method: &prost_reflect::MethodDescriptor) -> bool {
+fn method_is_streaming(method: &MethodDescriptor) -> bool {
     method.is_client_streaming() || method.is_server_streaming()
 }
 

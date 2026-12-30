@@ -725,7 +725,7 @@ mod tests {
             reference: "registry.example/ghaf".to_owned(),
             insecure: true,
             credentials: Some(RegistryCredentials {
-                auth: Some(givc_common::pb::update::registry_credentials::Auth::Basic(
+                auth: Some(update::registry_credentials::Auth::Basic(
                     RegistryBasicAuth {
                         username: "user".to_owned(),
                         password: "secret".to_owned(),
@@ -831,7 +831,7 @@ mod tests {
         use super::output_stream_from;
         use tokio_stream::StreamExt;
 
-        let output = output_stream_from::<givc_common::pb::update::SetGenerationResponse>(
+        let output = output_stream_from::<update::SetGenerationResponse>(
             "/bin/sh",
             vec!["-c".to_owned(), "printf 'cache output'; exit 0".to_owned()],
         )
@@ -844,7 +844,7 @@ mod tests {
         );
         assert!(output[1].as_ref().unwrap().finished);
 
-        let failure = output_stream_from::<givc_common::pb::update::SetGenerationResponse>(
+        let failure = output_stream_from::<update::SetGenerationResponse>(
             "/bin/sh",
             vec!["-c".to_owned(), "printf failure >&2; exit 7".to_owned()],
         )
@@ -864,7 +864,7 @@ mod tests {
     #[tokio::test]
     async fn output_stream_returns_before_subprocess_finishes() {
         let stream = tokio::time::timeout(std::time::Duration::from_millis(50), async {
-            super::output_stream_from::<givc_common::pb::update::SetGenerationResponse>(
+            super::output_stream_from::<update::SetGenerationResponse>(
                 "/bin/sh",
                 vec![
                     "-c".to_owned(),

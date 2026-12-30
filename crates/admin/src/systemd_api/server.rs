@@ -54,7 +54,7 @@ impl pb::systemd::unit_control_service_server::UnitControlService for SystemdSer
     async fn unfreeze_unit(
         &self,
         _request: Request<pb::systemd::UnitRequest>,
-    ) -> Result<tonic::Response<pb::systemd::UnitResponse>, Status> {
+    ) -> Result<Response<pb::systemd::UnitResponse>, Status> {
         unimplemented!()
     }
     /// Server streaming response type for the `MonitorUnit` method.

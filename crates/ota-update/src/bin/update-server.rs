@@ -119,7 +119,7 @@ async fn update_handler(
 async fn boot_json(
     Path((profile, hash)): Path<(String, String)>,
     State(serve): State<Arc<Serve>>,
-) -> axum::response::Response {
+) -> Response {
     if !serve.allowed_profiles.contains(&profile) {
         info!("Requested profile {profile} not in list of allowed profiles");
         return (StatusCode::NOT_FOUND, "boot.json not found").into_response();

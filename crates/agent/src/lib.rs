@@ -100,7 +100,7 @@ pub mod auth {
     }
 
     impl TryFrom<&[u8]> for SecurityInfo {
-        type Error = x509_parser::error::X509Error;
+        type Error = X509Error;
 
         fn try_from(cert: &[u8]) -> Result<Self, Self::Error> {
             let mut this = Self::new();

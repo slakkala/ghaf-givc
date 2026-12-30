@@ -169,7 +169,7 @@ impl File {
 
     #[must_use]
     pub fn is_compressed(&self) -> bool {
-        std::path::Path::new(&self.name)
+        Path::new(&self.name)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("zst"))
     }

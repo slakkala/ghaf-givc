@@ -230,7 +230,7 @@ pub struct TransportConfig {
 
 impl TryInto<EndpointAddress> for TransportConfig {
     type Error = anyhow::Error;
-    fn try_into(self) -> anyhow::Result<EndpointAddress> {
+    fn try_into(self) -> Result<EndpointAddress> {
         EndpointAddress::from_protocol(
             self.protocol,
             self.address,
@@ -320,7 +320,7 @@ impl TlsConfigFile {
 fn null_to_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
+    T: Deserialize<'de>,
     T: Default,
 {
     Option::deserialize(deserializer).map(Option::unwrap_or_default)
@@ -370,11 +370,11 @@ mod tests {
         assert!(config.capabilities.update.enabled);
         assert_eq!(
             config.capabilities.update.trusted_key.as_deref(),
-            Some(std::path::Path::new("/etc/update.pub"))
+            Some(Path::new("/etc/update.pub"))
         );
         assert_eq!(
             config.capabilities.update.accepted_generation_file,
-            std::path::Path::new("/persist/common/ota/accepted-generation")
+            Path::new("/persist/common/ota/accepted-generation")
         );
     }
 

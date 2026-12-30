@@ -178,9 +178,7 @@ mod tests {
     #[test]
     fn listener_conversion_rejects_non_ip_tcp_address() {
         let endpoint = EndpointAddress::from_protocol("tcp", "not-an-ip", "9014").unwrap();
-        let error =
-            <EndpointAddress as TryInto<tokio_listener::ListenerAddress>>::try_into(endpoint)
-                .unwrap_err();
+        let error = <EndpointAddress as TryInto<ListenerAddress>>::try_into(endpoint).unwrap_err();
 
         assert!(error.to_string().contains("not-an-ip"));
     }

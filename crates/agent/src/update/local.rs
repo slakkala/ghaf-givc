@@ -338,7 +338,7 @@ async fn next_receive_message(
 
 async fn receive_message<T, F>(message: F, idle: Duration) -> Result<Option<T>, Status>
 where
-    F: std::future::Future<Output = Result<Option<T>, Status>>,
+    F: Future<Output = Result<Option<T>, Status>>,
 {
     timeout(idle, message)
         .await

@@ -277,7 +277,7 @@ mod tests {
         address: std::net::SocketAddr,
         policy_name: &str,
         payload: Vec<u8>,
-    ) -> Result<pb::policyadmin::Status, tonic::Status> {
+    ) -> Result<pb::policyadmin::Status, Status> {
         let mut client = pb::policyadmin::policy_admin_client::PolicyAdminClient::connect(format!(
             "http://{address}"
         ))
@@ -294,7 +294,7 @@ mod tests {
         client
             .stream_policy(ReceiverStream::new(rx))
             .await
-            .map(tonic::Response::into_inner)
+            .map(Response::into_inner)
     }
 
     #[tokio::test]

@@ -12,7 +12,7 @@ pub struct Version {
 
 // For visualization purposes, serializers should have explicit formatters
 impl fmt::Display for Version {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let version = &self.revision;
         write!(f, "{version}")?;
         if f.alternate()

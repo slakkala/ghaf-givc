@@ -136,7 +136,7 @@ mod tests {
         let vol = Volume::new("test");
         assert_eq!(
             vol.device_file().as_path(),
-            std::path::Path::new("/dev/mapper/vg0-test")
+            Path::new("/dev/mapper/vg0-test")
         );
     }
 

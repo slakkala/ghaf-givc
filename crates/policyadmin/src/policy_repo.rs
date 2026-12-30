@@ -160,7 +160,7 @@ impl PolicyRepoMonitor {
                     if retries > 3 {
                         return Err(anyhow!("Failed to clone repo after retries"));
                     }
-                    tokio::time::sleep(Duration::from_secs(300)).await;
+                    sleep(Duration::from_secs(300)).await;
                 }
             }
         }

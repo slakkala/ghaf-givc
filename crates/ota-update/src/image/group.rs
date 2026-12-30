@@ -27,7 +27,7 @@ impl SlotGroup {
         })
     }
 
-    fn attach_slot(&mut self, slot: Slot) -> anyhow::Result<()> {
+    fn attach_slot(&mut self, slot: Slot) -> Result<()> {
         let (kind, opt) = match slot.kind() {
             Kind::Root => ("root", &mut self.root),
             Kind::Verity => ("verity", &mut self.verity),
@@ -38,10 +38,7 @@ impl SlotGroup {
     }
 
     // NOTE: This algoritm intentionally avoid HashMap/HashSet, because we have only 2-3 slot pairs.
-    pub(crate) fn group_volumes(
-        slots: Vec<Slot>,
-        boots: Vec<BootEntry>,
-    ) -> anyhow::Result<Vec<SlotGroup>> {
+    pub(crate) fn group_volumes(slots: Vec<Slot>, boots: Vec<BootEntry>) -> Result<Vec<SlotGroup>> {
         let mut groups: Vec<SlotGroup> = Vec::new();
 
         // 1. Group LVM slots (root / verity)

@@ -12,7 +12,7 @@ struct Cli {
     cert: PathBuf,
 }
 
-fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     println!("CLI is {cli:#?}");
 
