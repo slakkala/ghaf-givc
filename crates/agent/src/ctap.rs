@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2025-2026 TII (SSRC) and the Ghaf contributors
 // SPDX-License-Identifier: Apache-2.0
 
-use std::path::Path;
 use std::process::Stdio;
 
 use anyhow::{Result, bail};
@@ -38,8 +37,9 @@ impl CtapService {
     }
 }
 
-async fn run_helper<S, I>(program: &Path, args: I, payload: &[u8]) -> Result<Vec<u8>, Status>
+async fn run_helper<P, S, I>(program: P, args: I, payload: &[u8]) -> Result<Vec<u8>, Status>
 where
+    P: AsRef<std::ffi::OsStr>,
     S: AsRef<std::ffi::OsStr>,
     I: IntoIterator<Item = S>,
 {
@@ -75,7 +75,7 @@ impl pb::ctap::ctap_server::Ctap for CtapService {
         let req = request.into_inner();
         let prog = Self::resolve_program(&req.req).rewrap_err()?;
 
-        let output = run_helper(Path::new(prog), &req.args, &req.payload).await?;
+        let output = run_helper(prog, &req.args, &req.payload).await?;
         Ok(Response::new(pb::ctap::CtapResponse { output }))
     }
 }
@@ -83,28 +83,6 @@ impl pb::ctap::ctap_server::Ctap for CtapService {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct TestHelper {
-        _dir: tempfile::TempDir,
-        path: std::path::PathBuf,
-    }
-
-    impl TestHelper {
-        fn new(script: &str) -> Self {
-            use std::os::unix::fs::PermissionsExt;
-
-            let dir = tempfile::tempdir().expect("create helper directory");
-            let path = dir.path().join("helper");
-            std::fs::write(&path, script).expect("write helper script");
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-                .expect("make helper executable");
-            Self { _dir: dir, path }
-        }
-
-        fn path(&self) -> &std::path::Path {
-            &self.path
-        }
-    }
 
     #[test]
     fn maps_known_requests() {
@@ -125,9 +103,7 @@ mod tests {
 
     #[tokio::test]
     async fn helper_roundtrips_empty_payload() {
-        let helper = TestHelper::new("#!/bin/sh\ncat\n");
-
-        let output = run_helper(helper.path(), &[""; 0], &[])
+        let output = run_helper("/bin/sh", ["-c", "cat"], &[])
             .await
             .expect("helper output");
 
@@ -136,10 +112,9 @@ mod tests {
 
     #[tokio::test]
     async fn helper_roundtrips_payload_larger_than_pipe_capacity() {
-        let helper = TestHelper::new("#!/bin/sh\ncat\n");
         let payload = vec![b'x'; 1024 * 1024];
 
-        let output = run_helper(helper.path(), &[""; 0], &payload)
+        let output = run_helper("/bin/sh", ["-c", "cat"], &payload)
             .await
             .expect("helper output");
 
@@ -148,9 +123,7 @@ mod tests {
 
     #[tokio::test]
     async fn helper_stdout_survives_nonzero_exit() {
-        let helper = TestHelper::new("#!/bin/sh\nprintf 'helper output'\nexit 17\n");
-
-        let output = run_helper(helper.path(), &[""; 0], &[])
+        let output = run_helper("/bin/sh", ["-c", "printf 'helper output'; exit 17"], &[])
             .await
             .expect("helper stdout should be returned");
 

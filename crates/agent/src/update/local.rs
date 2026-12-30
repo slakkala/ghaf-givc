@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::process::Stdio;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
@@ -162,15 +161,14 @@ pub(super) async fn candidate_status(
 }
 
 async fn run_local(args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, Status> {
-    run_local_with_program(Path::new("ota-update"), args, input).await
+    run_local_with_command(Command::new("ota-update"), args, input).await
 }
 
-async fn run_local_with_program(
-    program: &Path,
+async fn run_local_with_command(
+    mut command: Command,
     args: &[&str],
     input: Option<&[u8]>,
 ) -> Result<Vec<u8>, Status> {
-    let mut command = Command::new(program);
     command
         .args(["image", "local"])
         .args(args)
@@ -386,11 +384,11 @@ pub(super) async fn install(
     id: String,
     tx: mpsc::Sender<Result<ImageInstallResponse, Status>>,
 ) -> Result<(), Status> {
-    install_with_program(Path::new("ota-update"), id, tx).await
+    install_with_command(Command::new("ota-update"), id, tx).await
 }
 
-async fn install_with_program(
-    program: &Path,
+async fn install_with_command(
+    mut command: Command,
     id: String,
     tx: mpsc::Sender<Result<ImageInstallResponse, Status>>,
 ) -> Result<(), Status> {
@@ -399,7 +397,6 @@ async fn install_with_program(
         output: Some("Installing verified candidate".to_owned()),
         error: None,
     }));
-    let mut command = Command::new(program);
     command
         .args(["image", "local", "install", "--id", &id])
         .stdout(Stdio::piped())
@@ -605,35 +602,18 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn run_local_captures_command_stdout() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let directory = std::env::temp_dir().join(format!(
-            "givc-local-command-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock is after Unix epoch")
-                .as_nanos()
-        ));
-        std::fs::create_dir(&directory).expect("create temp directory");
-        let program = directory.join("ota-update");
-        std::fs::write(&program, "#!/bin/sh\nprintf candidate\n").expect("write mock command");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("make mock command executable");
-
-        let output = run_local_with_program(&program, &["prepare"], None)
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "printf candidate"]);
+        let output = run_local_with_command(command, &["prepare"], None)
             .await
             .expect("local command succeeds");
 
         assert_eq!(output, b"candidate");
-        std::fs::remove_dir_all(directory).expect("remove temp directory");
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn install_finishes_child_after_subscriber_disconnects() {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = std::env::temp_dir().join(format!(
             "givc-update-test-{}-{}",
             std::process::id(),
@@ -644,20 +624,16 @@ mod tests {
         ));
         std::fs::create_dir(&directory).unwrap();
         let marker = directory.join("install-finished");
-        let program = directory.join("ota-update");
-        std::fs::write(
-            &program,
-            format!(
-                "#!/bin/sh\nprintf '%100000s' x\nprintf '%100000s' y >&2\nprintf done > '{}'\n",
-                marker.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut command = Command::new("/bin/sh");
+        let script = format!(
+            "printf '%100000s' x; printf '%100000s' y >&2; printf done > '{}'",
+            marker.display()
+        );
+        command.args(["-c", script.as_str()]);
         let (tx, rx) = mpsc::channel(1);
         drop(rx);
 
-        install_with_program(&program, "ab".repeat(16), tx)
+        install_with_command(command, "ab".repeat(16), tx)
             .await
             .expect("disconnected subscriber must not cancel installation");
 
