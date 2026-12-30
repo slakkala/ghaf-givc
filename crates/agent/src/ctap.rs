@@ -10,12 +10,18 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tonic::{Request, Response, Status};
 
+use crate::config::ToggleConfig;
+
 pub use pb::ctap::ctap_server::CtapServer as CtapServiceServer;
 
 #[derive(Debug, Default, Clone)]
 pub struct CtapService;
 
 impl CtapService {
+    pub(crate) fn server(config: ToggleConfig) -> Option<CtapServiceServer<Self>> {
+        config.enabled.then(|| CtapServiceServer::new(Self::new()))
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self

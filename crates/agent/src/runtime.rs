@@ -21,21 +21,21 @@ use tracing::{info, warn};
 use crate::access_control::Authorizer as AccessController;
 use crate::auth::Authenticator;
 use crate::config::AgentConfig;
-use crate::ctap::{CtapService, CtapServiceServer};
+use crate::ctap::CtapService;
 use crate::eventproxy;
-use crate::exec::{ExecService, ExecServiceServer};
-use crate::hwid::{HwIdServer, HwidServiceServer};
+use crate::exec::ExecService;
+use crate::hwid::HwIdServer;
 use crate::locale::{LocaleClientServer, LocaleServer};
-use crate::notifier::{UserNotificationServiceServer, UserNotifierServer};
-use crate::policyadmin::{PolicyAdminServer, PolicyAdminServerServer};
+use crate::notifier::UserNotifierServer;
+use crate::policyadmin::PolicyAdminServer;
 use crate::registration::start_registration_worker;
 use crate::servicemanager::{
     ServiceManager, UnitControlService, UnitControlServiceServer, ZbusBackend,
 };
 use crate::socketproxy;
 use crate::statsmanager::{StatsServer, StatsServiceServer};
-use crate::update::{UpdateService, UpdateServiceServer};
-use crate::wifimanager::{WifiService, WifiServiceServerServer};
+use crate::update::UpdateService;
+use crate::wifimanager::WifiService;
 use givc_client::endpoint::TlsConfig;
 use givc_common::pb::reflection::{
     CTAP_DESCRIPTOR, EXEC_DESCRIPTOR, HWID_DESCRIPTOR, LOCALE_DESCRIPTOR, NOTIFY_DESCRIPTOR,
@@ -257,73 +257,27 @@ impl AgentRuntime {
                 RequestInterceptorLayer::new(AgentInterceptor::from_config(&self.config)?);
 
             let mut server = Server::builder().layer(interceptor).add_service(reflect);
+            let capabilities = self.config.capabilities;
 
-            server = server.add_optional_service(
-                self.config
-                    .capabilities
-                    .exec
-                    .enabled
-                    .then(|| ExecServiceServer::new(ExecService::new())),
-            );
-            server = server.add_optional_service(
-                self.config
-                    .capabilities
-                    .ctap
-                    .enabled
-                    .then(|| CtapServiceServer::new(CtapService::new())),
-            );
-            let policyadmin_service = self
-                .config
-                .capabilities
-                .policy
-                .enabled
-                .then(|| PolicyAdminServer::new(self.config.capabilities.policy.clone()))
-                .transpose()?
-                .map(PolicyAdminServerServer::new);
-            server = server.add_optional_service(policyadmin_service);
-
-            server =
-                server.add_optional_service(self.config.capabilities.update.enabled.then(|| {
-                    UpdateServiceServer::new(UpdateService::new(
-                        self.config.capabilities.update.clone(),
-                    ))
-                }));
+            server = server.add_optional_service(ExecService::server(capabilities.exec));
+            server = server.add_optional_service(CtapService::server(capabilities.ctap));
+            server = server.add_optional_service(PolicyAdminServer::server(capabilities.policy)?);
+            server = server.add_optional_service(UpdateService::server(capabilities.update));
 
             server = server.add_service(UnitControlServiceServer::new(UnitControlService::new(
                 manager,
             )));
 
-            server =
-                server.add_optional_service(self.config.capabilities.hwid.enabled.then(|| {
-                    HwidServiceServer::new(HwIdServer::new(self.config.capabilities.hwid.clone()))
-                }));
+            server = server.add_optional_service(HwIdServer::server(capabilities.hwid));
 
             server = server.add_service(LocaleClientServer::new(LocaleServer::new()));
 
-            let notifier_service = self
-                .config
-                .capabilities
-                .notifier
-                .enabled
-                .then(|| UserNotifierServer::new(self.config.capabilities.notifier.clone()))
-                .transpose()?
-                .map(UserNotificationServiceServer::new);
-            server = server.add_optional_service(notifier_service);
+            server =
+                server.add_optional_service(UserNotifierServer::server(capabilities.notifier)?);
 
             server = server.add_service(StatsServiceServer::new(StatsServer::new()));
 
-            let wifi_service = if self.config.capabilities.wifi.enabled {
-                match WifiService::new().await {
-                    Ok(service) => Some(WifiServiceServerServer::new(service)),
-                    Err(err) => {
-                        tracing::warn!(error = %err, "wifi service disabled: failed to initialize");
-                        None
-                    }
-                }
-            } else {
-                None
-            };
-            server = server.add_optional_service(wifi_service);
+            server = server.add_optional_service(WifiService::server(capabilities.wifi).await);
 
             let result = if let Some(tls) = &self.config.network.tls_config {
                 Box::pin(serve_until_shutdown(

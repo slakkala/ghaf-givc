@@ -26,6 +26,13 @@ pub struct UserNotifierServer {
 }
 
 impl UserNotifierServer {
+    pub(crate) fn server(
+        config: NotifierConfig,
+    ) -> Result<Option<UserNotificationServiceServer<Self>>> {
+        let service = config.enabled.then(|| Self::new(config)).transpose()?;
+        Ok(service.map(UserNotificationServiceServer::new))
+    }
+
     /// # Errors
     /// Fails if the socket directory is missing.
     pub fn new(config: NotifierConfig) -> Result<Self> {

@@ -45,6 +45,11 @@ pub struct PolicyAdminServer {
 }
 
 impl PolicyAdminServer {
+    pub(crate) fn server(config: PolicyConfig) -> Result<Option<PolicyAdminServerServer<Self>>> {
+        let service = config.enabled.then(|| Self::new(config)).transpose()?;
+        Ok(service.map(PolicyAdminServerServer::new))
+    }
+
     /// # Errors
     /// Fails if the policy store path is missing.
     pub fn new(config: PolicyConfig) -> Result<Self> {

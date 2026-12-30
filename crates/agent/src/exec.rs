@@ -15,6 +15,8 @@ use tokio_stream::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
+use crate::config::ToggleConfig;
+
 pub use pb::exec::exec_server::ExecServer as ExecServiceServer;
 
 #[derive(Debug, Clone)]
@@ -23,6 +25,10 @@ pub struct ExecService {
 }
 
 impl ExecService {
+    pub(crate) fn server(config: ToggleConfig) -> Option<ExecServiceServer<Self>> {
+        config.enabled.then(|| ExecServiceServer::new(Self::new()))
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()

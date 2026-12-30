@@ -24,6 +24,12 @@ pub struct HwIdServer {
 }
 
 impl HwIdServer {
+    pub(crate) fn server(config: HwidConfig) -> Option<HwidServiceServer<Self>> {
+        config
+            .enabled
+            .then(|| HwidServiceServer::new(Self::new(config)))
+    }
+
     #[must_use]
     pub fn new(config: HwidConfig) -> Self {
         Self {

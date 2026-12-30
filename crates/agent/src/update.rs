@@ -49,6 +49,12 @@ pub struct UpdateService {
 }
 
 impl UpdateService {
+    pub(crate) fn server(config: UpdateConfig) -> Option<UpdateServiceServer> {
+        config
+            .enabled
+            .then(|| UpdateServiceServer::new(Self::new(config)))
+    }
+
     #[must_use]
     pub const fn new(config: UpdateConfig) -> Self {
         Self { config }

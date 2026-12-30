@@ -652,7 +652,7 @@ pub struct ApplicationManifest {
     pub directories: Vec<PathBuf>,
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
 pub struct ToggleConfig {
     #[serde(rename = "enable", default)]
     pub enabled: bool,

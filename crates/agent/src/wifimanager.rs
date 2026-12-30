@@ -13,6 +13,8 @@ use tonic::{Request, Response, Status};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{Connection, Proxy};
 
+use crate::config::ToggleConfig;
+
 pub use pb::wifi::wifi_service_server::WifiServiceServer as WifiServiceServerServer;
 
 const NM_SERVICE: &str = "org.freedesktop.NetworkManager";
@@ -230,6 +232,19 @@ where
 }
 
 impl WifiService {
+    pub(crate) async fn server(config: ToggleConfig) -> Option<WifiServiceServerServer<Self>> {
+        if !config.enabled {
+            return None;
+        }
+        match Self::new().await {
+            Ok(service) => Some(WifiServiceServerServer::new(service)),
+            Err(err) => {
+                tracing::warn!(error = %err, "wifi service disabled: failed to initialize");
+                None
+            }
+        }
+    }
+
     /// Create new `WifiService` instance
     ///
     /// # Errors
