@@ -7,7 +7,7 @@ use givc_client::stream::check_trailers;
 use givc_common::pb::update::{
     self as pb, local_import_request::Payload, update_client::UpdateClient,
 };
-use givc_common::update_bundle::{CHUNK_SIZE, MAX_MANIFEST};
+use givc_common::update_bundle::{ChunkSize, MAX_MANIFEST};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Channel;
@@ -154,7 +154,7 @@ async fn transfer(
             let request = match message.payload {
                 Some(Payload::Data(data)) => {
                     ensure!(
-                        !data.is_empty() && data.len() <= CHUNK_SIZE,
+                        !data.is_empty() && data.len() <= ChunkSize::USIZE,
                         "invalid bundle chunk size"
                     );
                     count = count

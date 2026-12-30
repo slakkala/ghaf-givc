@@ -10,8 +10,10 @@ use std::path::Path;
 use anyhow::{Context, ensure};
 use rustix::fs::{Mode, OFlags, open, openat};
 
+use crate::types::CheckedLen;
+
 pub const MAX_MANIFEST: usize = 256 * 1024;
-pub const CHUNK_SIZE: usize = 256 * 1024;
+pub type ChunkSize = CheckedLen<{ 256 * 1024 }>;
 
 /// # Errors
 /// Rejects empty, reserved, escaping, or unsupported filenames.

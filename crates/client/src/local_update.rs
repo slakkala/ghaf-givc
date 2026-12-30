@@ -3,7 +3,7 @@
 
 use anyhow::{Context, ensure};
 use givc_common::pb::{admin_service_client::AdminServiceClient, update as pb};
-use givc_common::update_bundle::{CHUNK_SIZE, MAX_MANIFEST, directory, read_bounded, regular_file};
+use givc_common::update_bundle::{ChunkSize, MAX_MANIFEST, directory, read_bounded, regular_file};
 use std::path::Path;
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
@@ -67,7 +67,7 @@ where
         .context("missing admitted file list")?;
     on_progress(admission).await;
     let upload = async {
-        let mut buffer = vec![0u8; CHUNK_SIZE];
+        let mut buffer = vec![0u8; ChunkSize::USIZE];
         for artifact in &candidate.files {
             let file = regular_file(&parent, &artifact.name)?;
             ensure!(
@@ -78,10 +78,7 @@ where
             let mut file = tokio::fs::File::from_std(file);
             let mut remaining = artifact.size;
             while remaining != 0 {
-                let limit = remaining
-                    .min(CHUNK_SIZE.try_into().context("chunk size exceeds u64")?)
-                    .try_into()
-                    .context("read limit exceeds usize")?;
+                let limit = ChunkSize::min64(remaining);
                 let count = file.read(&mut buffer[..limit]).await?;
                 ensure!(count != 0, "artifact truncated: {}", artifact.name);
                 send.send(pb::LocalImportRequest {

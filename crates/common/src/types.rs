@@ -12,6 +12,20 @@ use serde::Serialize;
 use strum::{Display, EnumString};
 use tokio_vsock::VsockAddr;
 
+pub struct CheckedLen<const N: usize>;
+
+impl<const N: usize> CheckedLen<N> {
+    pub const USIZE: usize = {
+        assert!(N as u128 <= u64::MAX as u128);
+        N
+    };
+
+    #[must_use]
+    pub fn min64(v: u64) -> usize {
+        usize::try_from(v).unwrap_or(usize::MAX).min(N)
+    }
+}
+
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct UnitType {
     pub vm: VmType,
