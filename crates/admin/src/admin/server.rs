@@ -40,6 +40,8 @@ use crate::utils::tonic::{Stream, escalate};
 
 pub use pb::admin_service_server::AdminServiceServer;
 
+type RpcResult<T> = tonic::Result<Response<T>>;
+
 const VM_STARTUP_TIME: Duration = Duration::new(10, 0);
 const AGENT_REGISTRATION_TIMEOUT: Duration = Duration::new(60, 0);
 const TIMEZONE_CONF: &str = "/etc/timezone.conf";
@@ -543,7 +545,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn register_service(
         &self,
         request: tonic::Request<RegistryRequest>,
-    ) -> tonic::Result<Response<RegistryResponse>> {
+    ) -> RpcResult<RegistryResponse> {
         let req = request.into_inner();
 
         info!("Registering service {:?}", req);
@@ -620,7 +622,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn start_application(
         &self,
         request: tonic::Request<ApplicationRequest>,
-    ) -> tonic::Result<Response<StartResponse>> {
+    ) -> RpcResult<StartResponse> {
         escalate(request, |req| async {
             let app_name = self.inner.start_app(req).await?;
             Ok(StartResponse {
@@ -630,10 +632,7 @@ impl pb::admin_service_server::AdminService for AdminService {
         .await
     }
 
-    async fn start_vm(
-        &self,
-        request: tonic::Request<StartVmRequest>,
-    ) -> tonic::Result<Response<StartResponse>> {
+    async fn start_vm(&self, request: tonic::Request<StartVmRequest>) -> RpcResult<StartResponse> {
         escalate(request, async move |req| {
             let vm_name = VmName::Vm(&req.vm_name);
             self.inner.start_vm(&vm_name.vm_service()).await?;
@@ -647,7 +646,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn start_service(
         &self,
         request: tonic::Request<givc_common::pb::ServiceRequest>,
-    ) -> tonic::Result<Response<StartResponse>> {
+    ) -> RpcResult<StartResponse> {
         escalate(request, async move |req| {
             let registry_id = self
                 .inner
@@ -661,7 +660,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn stop_service(
         &self,
         request: tonic::Request<givc_common::pb::ServiceRequest>,
-    ) -> tonic::Result<Response<ApplicationResponse>> {
+    ) -> RpcResult<ApplicationResponse> {
         escalate(request, async move |req| {
             self.inner
                 .stop_unit_on_vm(&req.service_name, &req.vm_name)
@@ -674,7 +673,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn pause_application(
         &self,
         request: tonic::Request<ApplicationRequest>,
-    ) -> tonic::Result<Response<ApplicationResponse>> {
+    ) -> RpcResult<ApplicationResponse> {
         escalate(request, async move |req| {
             let agent = self.inner.agent_endpoint(&req.app_name)?;
             let client = SystemDClient::new(agent);
@@ -693,7 +692,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn resume_application(
         &self,
         request: tonic::Request<ApplicationRequest>,
-    ) -> tonic::Result<Response<ApplicationResponse>> {
+    ) -> RpcResult<ApplicationResponse> {
         escalate(request, async move |req| {
             let agent = self.inner.agent_endpoint(&req.app_name)?;
             let client = SystemDClient::new(agent);
@@ -712,7 +711,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn stop_application(
         &self,
         request: tonic::Request<ApplicationRequest>,
-    ) -> tonic::Result<Response<ApplicationResponse>> {
+    ) -> RpcResult<ApplicationResponse> {
         escalate(request, async move |req| {
             let agent = self.inner.agent_endpoint(&req.app_name)?;
             let client = SystemDClient::new(agent);
@@ -728,7 +727,7 @@ impl pb::admin_service_server::AdminService for AdminService {
         .await
     }
 
-    async fn poweroff(&self, request: tonic::Request<Empty>) -> tonic::Result<Response<Empty>> {
+    async fn poweroff(&self, request: tonic::Request<Empty>) -> RpcResult<Empty> {
         escalate(request, |_| async {
             self.inner
                 .send_system_command(String::from("poweroff.target"))
@@ -738,7 +737,7 @@ impl pb::admin_service_server::AdminService for AdminService {
         .await
     }
 
-    async fn reboot(&self, request: tonic::Request<Empty>) -> tonic::Result<Response<Empty>> {
+    async fn reboot(&self, request: tonic::Request<Empty>) -> RpcResult<Empty> {
         escalate(request, |_| async {
             self.inner
                 .send_system_command(String::from("reboot.target"))
@@ -748,7 +747,7 @@ impl pb::admin_service_server::AdminService for AdminService {
         .await
     }
 
-    async fn suspend(&self, request: tonic::Request<Empty>) -> tonic::Result<Response<Empty>> {
+    async fn suspend(&self, request: tonic::Request<Empty>) -> RpcResult<Empty> {
         escalate(request, |_| async {
             self.inner
                 .send_system_command(String::from("suspend.target"))
@@ -758,7 +757,7 @@ impl pb::admin_service_server::AdminService for AdminService {
         .await
     }
 
-    async fn wakeup(&self, _request: tonic::Request<Empty>) -> tonic::Result<Response<Empty>> {
+    async fn wakeup(&self, _request: tonic::Request<Empty>) -> RpcResult<Empty> {
         println!("Not supported");
         Err(Status::unimplemented("Not supported"))
     }
@@ -766,14 +765,11 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn sysinfo(
         &self,
         request: tonic::Request<Empty>,
-    ) -> tonic::Result<Response<pb::stats::SysinfoResponse>> {
+    ) -> RpcResult<pb::stats::SysinfoResponse> {
         escalate(request, |_| self.inner.get_sysinfo()).await
     }
 
-    async fn query_list(
-        &self,
-        request: tonic::Request<Empty>,
-    ) -> tonic::Result<Response<QueryListResponse>> {
+    async fn query_list(&self, request: tonic::Request<Empty>) -> RpcResult<QueryListResponse> {
         escalate(request, |_| async {
             let list = self
                 .inner
@@ -791,7 +787,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn get_unit_status(
         &self,
         request: tonic::Request<UnitStatusRequest>,
-    ) -> tonic::Result<Response<pb::systemd::UnitStatus>> {
+    ) -> RpcResult<pb::systemd::UnitStatus> {
         escalate(
             request,
             async move |UnitStatusRequest { unit_name, vm_name }| {
@@ -802,10 +798,7 @@ impl pb::admin_service_server::AdminService for AdminService {
         .await
     }
 
-    async fn set_locale(
-        &self,
-        request: tonic::Request<LocaleRequest>,
-    ) -> tonic::Result<Response<Empty>> {
+    async fn set_locale(&self, request: tonic::Request<LocaleRequest>) -> RpcResult<Empty> {
         escalate(request, async move |req| {
             if req.assignments.is_empty() {
                 bail!("No locale assignments provided");
@@ -853,10 +846,7 @@ impl pb::admin_service_server::AdminService for AdminService {
         .await
     }
 
-    async fn set_timezone(
-        &self,
-        request: tonic::Request<TimezoneRequest>,
-    ) -> tonic::Result<Response<Empty>> {
+    async fn set_timezone(&self, request: tonic::Request<TimezoneRequest>) -> RpcResult<Empty> {
         escalate(request, async move |req| {
             if !Validator::validate_timezone(&req.timezone) {
                 bail!("Invalid timezone");
@@ -889,7 +879,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn get_stats(
         &self,
         request: tonic::Request<pb::StatsRequest>,
-    ) -> tonic::Result<Response<pb::stats::StatsResponse>> {
+    ) -> RpcResult<pb::stats::StatsResponse> {
         escalate(request, async move |req| {
             let vm_name = VmName::Vm(&req.vm_name).agent_service();
             let vm = self
@@ -912,10 +902,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     }
 
     type WatchStream = Stream<WatchItem>;
-    async fn watch(
-        &self,
-        request: tonic::Request<Empty>,
-    ) -> tonic::Result<Response<Self::WatchStream>> {
+    async fn watch(&self, request: tonic::Request<Empty>) -> RpcResult<Self::WatchStream> {
         escalate(request, |_| async {
             let (initial_list, mut chan) = self.inner.registry.subscribe();
 
@@ -943,7 +930,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn notify_user(
         &self,
         request: tonic::Request<pb::admin::UserNotificationRequest>,
-    ) -> tonic::Result<Response<pb::notify::Status>> {
+    ) -> RpcResult<pb::notify::Status> {
         escalate(request, async move |req| {
             let vm_name = VmName::Vm(&req.vm_name).agent_service();
             self.inner
@@ -957,7 +944,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn import_bundle(
         &self,
         request: tonic::Request<tonic::Streaming<pb::update::LocalImportRequest>>,
-    ) -> tonic::Result<Response<Self::ImportBundleStream>> {
+    ) -> RpcResult<Self::ImportBundleStream> {
         escalate(request, async |incoming| {
             super::local_update::import(
                 self.inner.host_endpoint()?,
@@ -972,7 +959,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn discard_candidate(
         &self,
         request: tonic::Request<pb::update::LocalCandidateRequest>,
-    ) -> tonic::Result<Response<pb::update::Empty>> {
+    ) -> RpcResult<pb::update::Empty> {
         escalate(request, async |request| {
             let mut client = pb::update::update_client::UpdateClient::new(
                 self.inner.host_endpoint()?.connect().await?,
@@ -985,7 +972,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn candidate_status(
         &self,
         request: tonic::Request<pb::update::LocalCandidateRequest>,
-    ) -> tonic::Result<Response<pb::update::LocalImportResponse>> {
+    ) -> RpcResult<pb::update::LocalImportResponse> {
         escalate(request, async |request| {
             let mut client = pb::update::update_client::UpdateClient::new(
                 self.inner.host_endpoint()?.connect().await?,
@@ -999,7 +986,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn install_candidate(
         &self,
         request: tonic::Request<pb::update::LocalCandidateRequest>,
-    ) -> tonic::Result<Response<Self::InstallCandidateStream>> {
+    ) -> RpcResult<Self::InstallCandidateStream> {
         escalate(request, async |request| {
             super::local_update::install(self.inner.host_endpoint()?, request).await
         })
@@ -1010,7 +997,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn list_generations(
         &self,
         request: tonic::Request<pb::update::Empty>,
-    ) -> tonic::Result<Response<ListGenerationsResponse>> {
+    ) -> RpcResult<ListGenerationsResponse> {
         escalate(request, async |_| {
             let endpoint = self.inner.host_endpoint()?;
             let ota = super::OTA::OTA::new(endpoint);
@@ -1023,7 +1010,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn discover(
         &self,
         request: tonic::Request<RegistryDiscoverRequest>,
-    ) -> tonic::Result<Response<RegistryDiscoverResponse>> {
+    ) -> RpcResult<RegistryDiscoverResponse> {
         escalate(request, async move |req| {
             let endpoint = self.inner.net_vm_endpoint()?;
             let ota = super::OTA::OTA::new(endpoint);
@@ -1037,7 +1024,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn changelog(
         &self,
         request: tonic::Request<RegistryChangelogRequest>,
-    ) -> tonic::Result<Response<RegistryChangelogResponse>> {
+    ) -> RpcResult<RegistryChangelogResponse> {
         escalate(request, async move |req| {
             let endpoint = self.inner.net_vm_endpoint()?;
             let ota = super::OTA::OTA::new(endpoint);
@@ -1052,7 +1039,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn pull(
         &self,
         request: tonic::Request<RegistryPullRequest>,
-    ) -> tonic::Result<Response<Self::PullStream>> {
+    ) -> RpcResult<Self::PullStream> {
         escalate(request, async move |req| {
             let endpoint = self.inner.net_vm_endpoint()?;
             let ota = super::OTA::OTA::new(endpoint);
@@ -1066,7 +1053,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn image_install(
         &self,
         request: tonic::Request<ImageInstallRequest>,
-    ) -> tonic::Result<Response<Self::ImageInstallStream>> {
+    ) -> RpcResult<Self::ImageInstallStream> {
         escalate(request, async move |req| {
             let endpoint = self.inner.host_endpoint()?;
             let ota = super::OTA::OTA::new(endpoint);
@@ -1080,7 +1067,7 @@ impl pb::admin_service_server::AdminService for AdminService {
     async fn set_generation(
         &self,
         request: tonic::Request<SetGenerationRequest>,
-    ) -> tonic::Result<Response<Self::SetGenerationStream>> {
+    ) -> RpcResult<Self::SetGenerationStream> {
         escalate(request, async move |req| {
             let endpoint = self.inner.host_endpoint()?;
             let ota = super::OTA::OTA::new(endpoint);
@@ -1095,10 +1082,7 @@ impl pb::admin_service_server::AdminService for AdminService {
         .await
     }
 
-    async fn ctap(
-        &self,
-        request: tonic::Request<CtapRequest>,
-    ) -> tonic::Result<Response<CtapResponse>> {
+    async fn ctap(&self, request: tonic::Request<CtapRequest>) -> RpcResult<CtapResponse> {
         escalate(request, async move |req| {
             let gui_vm_mgr = self
                 .inner
