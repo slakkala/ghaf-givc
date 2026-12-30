@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
+use givc_common::pb::stats;
 use givc_common::tonic::RewrapErr;
 use procfs::Current;
 use tonic::{Request, Response, Status};
@@ -72,13 +73,13 @@ impl StatsController {
 
     /// # Errors
     /// Fails if `/proc` data or host commands cannot be read.
-    pub fn get_stats(&self) -> Result<givc_common::pb::stats::StatsResponse> {
+    pub fn get_stats(&self) -> Result<stats::StatsResponse> {
         let memory = self.get_memory_stats()?;
         let load = self.get_load_stats()?;
         let process = self.get_process_stats()?;
         let network = self.get_network_stats()?;
 
-        Ok(givc_common::pb::stats::StatsResponse {
+        Ok(stats::StatsResponse {
             memory: Some(memory),
             load: Some(load),
             process: Some(process),
@@ -88,8 +89,8 @@ impl StatsController {
 
     /// # Errors
     /// Fails if host metadata commands cannot be read.
-    pub fn get_sysinfo(&self) -> Result<givc_common::pb::stats::SysinfoResponse> {
-        Ok(givc_common::pb::stats::SysinfoResponse {
+    pub fn get_sysinfo(&self) -> Result<stats::SysinfoResponse> {
+        Ok(stats::SysinfoResponse {
             ghaf_version: detect_ghaf_version(),
             secure_boot: detect_secure_boot(),
             disk_encrypted: detect_disk_encryption(),
@@ -98,9 +99,9 @@ impl StatsController {
 
     /// # Errors
     /// Fails if `/proc/meminfo` cannot be read.
-    pub fn get_memory_stats(&self) -> Result<givc_common::pb::stats::MemoryStats> {
+    pub fn get_memory_stats(&self) -> Result<stats::MemoryStats> {
         let meminfo = procfs::Meminfo::current()?;
-        Ok(givc_common::pb::stats::MemoryStats {
+        Ok(stats::MemoryStats {
             total: meminfo.mem_total,
             free: meminfo.mem_free,
             available: meminfo.mem_available.unwrap_or(0),
@@ -110,9 +111,9 @@ impl StatsController {
 
     /// # Errors
     /// Fails if `/proc/loadavg` cannot be read.
-    pub fn get_load_stats(&self) -> Result<givc_common::pb::stats::LoadStats> {
+    pub fn get_load_stats(&self) -> Result<stats::LoadStats> {
         let load = procfs::LoadAverage::current()?;
-        Ok(givc_common::pb::stats::LoadStats {
+        Ok(stats::LoadStats {
             load1_min: load.one,
             load5_min: load.five,
             load15_min: load.fifteen,
@@ -122,7 +123,7 @@ impl StatsController {
     /// # Errors
     /// Fails if `/proc/stat` or per-process entries cannot be read.
     ///
-    fn get_process_stats(&self) -> Result<givc_common::pb::stats::ProcessStats> {
+    fn get_process_stats(&self) -> Result<stats::ProcessStats> {
         let snapshot = collect_process_snapshot()?;
         let mut state = self.state.lock().expect("stats state poisoned");
         Ok(process_stats_from_snapshot(&mut state, snapshot))
@@ -133,7 +134,7 @@ impl StatsController {
     /// # Errors
     /// Fails if the interface's byte counters cannot be read or parsed.
     ///
-    fn get_network_stats(&self) -> Result<Option<givc_common::pb::stats::NetworkStats>> {
+    fn get_network_stats(&self) -> Result<Option<stats::NetworkStats>> {
         let Some(interface) = &self.network_interface else {
             return Ok(None);
         };
@@ -165,10 +166,7 @@ fn read_network_counter(stats_dir: &Path, name: &str) -> Result<u64> {
         .with_context(|| format!("failed to parse {}", path.display()))
 }
 
-fn network_stats_from_sample(
-    state: &mut StatsState,
-    sample: NetworkSample,
-) -> givc_common::pb::stats::NetworkStats {
+fn network_stats_from_sample(state: &mut StatsState, sample: NetworkSample) -> stats::NetworkStats {
     let (received_bytes, transmitted_bytes, interval_nanoseconds) =
         state.network.map_or((0, 0, 0), |previous| {
             (
@@ -183,7 +181,7 @@ fn network_stats_from_sample(
             )
         });
     state.network = Some(sample);
-    givc_common::pb::stats::NetworkStats {
+    stats::NetworkStats {
         received_bytes,
         transmitted_bytes,
         interval_nanoseconds,
@@ -205,18 +203,18 @@ impl StatsServer {
 }
 
 #[tonic::async_trait]
-impl givc_common::pb::stats::stats_service_server::StatsService for StatsServer {
+impl stats::stats_service_server::StatsService for StatsServer {
     async fn get_stats(
         &self,
-        _request: Request<givc_common::pb::stats::StatsRequest>,
-    ) -> Result<Response<givc_common::pb::stats::StatsResponse>, Status> {
+        _request: Request<stats::StatsRequest>,
+    ) -> Result<Response<stats::StatsResponse>, Status> {
         self.controller.get_stats().map(Response::new).rewrap_err()
     }
 
     async fn get_sysinfo(
         &self,
-        _request: Request<givc_common::pb::stats::StatsRequest>,
-    ) -> Result<Response<givc_common::pb::stats::SysinfoResponse>, Status> {
+        _request: Request<stats::StatsRequest>,
+    ) -> Result<Response<stats::SysinfoResponse>, Status> {
         self.controller
             .get_sysinfo()
             .map(Response::new)
@@ -227,7 +225,7 @@ impl givc_common::pb::stats::stats_service_server::StatsService for StatsServer 
 fn process_stats_from_snapshot(
     state: &mut StatsState,
     snapshot: ProcessSnapshot,
-) -> givc_common::pb::stats::ProcessStats {
+) -> stats::ProcessStats {
     let djiffies = snapshot.jiffies.saturating_sub(state.jiffies);
     let user_cycles = snapshot.totals[0].saturating_sub(state.totals[0]);
     let sys_cycles = snapshot.totals[2].saturating_sub(state.totals[2]);
@@ -257,14 +255,12 @@ fn process_stats_from_snapshot(
     let cpu_processes = cpu_changes
         .into_iter()
         .take(5)
-        .map(
-            |(name, user, sys, rss)| givc_common::pb::stats::ProcessStat {
-                name,
-                user: pct(user, djiffies),
-                sys: pct(sys, djiffies),
-                res_set_size: rss,
-            },
-        )
+        .map(|(name, user, sys, rss)| stats::ProcessStat {
+            name,
+            user: pct(user, djiffies),
+            sys: pct(sys, djiffies),
+            res_set_size: rss,
+        })
         .collect();
 
     let mut mem_changes = changes;
@@ -272,17 +268,15 @@ fn process_stats_from_snapshot(
     let mem_processes = mem_changes
         .into_iter()
         .take(5)
-        .map(
-            |(name, user, sys, rss)| givc_common::pb::stats::ProcessStat {
-                name,
-                user: pct(user, djiffies),
-                sys: pct(sys, djiffies),
-                res_set_size: rss,
-            },
-        )
+        .map(|(name, user, sys, rss)| stats::ProcessStat {
+            name,
+            user: pct(user, djiffies),
+            sys: pct(sys, djiffies),
+            res_set_size: rss,
+        })
         .collect();
 
-    givc_common::pb::stats::ProcessStats {
+    stats::ProcessStats {
         cpu_processes,
         mem_processes,
         total: 0,

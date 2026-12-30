@@ -27,7 +27,7 @@ use tonic_middleware::RequestInterceptorLayer;
 use tracing::{error, info, warn};
 
 use crate::config::{AgentConfig, EventConfig};
-use crate::runtime::AgentInterceptor;
+use crate::runtime::{AgentInterceptor, AgentShutdown};
 
 pub use pb::eventproxy::event_service_server::EventServiceServer as EventProxyServerServer;
 
@@ -163,7 +163,7 @@ impl EventProxyController {
     async fn wait_for_consumer(
         &self,
         tls: Option<givc_client::endpoint::TlsConfig>,
-        shutdown: &mut crate::runtime::AgentShutdown,
+        shutdown: &mut AgentShutdown,
     ) -> Result<ClientEndpointConfig> {
         let endpoint = endpoint_from_transport(&self.transport_config, tls)?;
         let deadline = Instant::now() + Duration::from_secs(60);
@@ -219,7 +219,7 @@ impl EventProxyController {
     async fn monitor_input_device(
         &self,
         target_device: &str,
-        shutdown: &crate::runtime::AgentShutdown,
+        shutdown: &AgentShutdown,
     ) -> Result<PathBuf> {
         info!(target = %target_device, "event: monitoring input devices");
 
@@ -391,7 +391,7 @@ impl pb::eventproxy::event_service_server::EventService for EventProxyServer {
 
 pub(crate) fn start_event_proxy_services(
     config: &AgentConfig,
-    shutdown: &crate::runtime::AgentShutdown,
+    shutdown: &AgentShutdown,
 ) -> Vec<tokio::task::JoinHandle<()>> {
     if !config.capabilities.event_proxy.enabled {
         return Vec::new();
@@ -417,7 +417,7 @@ pub(crate) fn start_event_proxy_services(
 fn start_event_proxy_service(
     config: &AgentConfig,
     event: EventConfig,
-    shutdown: crate::runtime::AgentShutdown,
+    shutdown: AgentShutdown,
 ) -> Result<tokio::task::JoinHandle<()>> {
     let controller = EventProxyController::new(event.transport.clone());
 
@@ -495,7 +495,7 @@ fn start_event_proxy_service(
     }))
 }
 
-async fn wait_event_producer_retry(shutdown: &mut crate::runtime::AgentShutdown) -> bool {
+async fn wait_event_producer_retry(shutdown: &mut AgentShutdown) -> bool {
     tokio::select! {
         () = shutdown.cancelled() => true,
         () = tokio::time::sleep(Duration::from_secs(1)) => false,
@@ -505,7 +505,7 @@ async fn wait_event_producer_retry(shutdown: &mut crate::runtime::AgentShutdown)
 async fn run_event_proxy_producer(
     config: &AgentConfig,
     event: &EventConfig,
-    mut shutdown: crate::runtime::AgentShutdown,
+    mut shutdown: AgentShutdown,
 ) -> Result<()> {
     let controller = EventProxyController::new(event.transport.clone());
     let target_device = event
@@ -554,7 +554,7 @@ async fn run_event_proxy_producer(
 async fn stream_device_events<S>(
     mut events: S,
     tx: mpsc::Sender<pb::eventproxy::InputEvent>,
-    mut shutdown: crate::runtime::AgentShutdown,
+    mut shutdown: AgentShutdown,
 ) -> Result<()>
 where
     S: futures_util::Stream<Item = std::io::Result<InputEvent>> + Unpin,
@@ -593,7 +593,7 @@ where
 async fn finish_event_reader_and_rpc<F, T>(
     mut reader: tokio::task::JoinHandle<Result<()>>,
     rpc: F,
-    shutdown: &mut crate::runtime::AgentShutdown,
+    shutdown: &mut AgentShutdown,
 ) -> Result<Option<T>>
 where
     F: Future<Output = tonic::Result<T>>,
@@ -822,7 +822,7 @@ mod tests {
         ];
         let stream = futures_util::stream::iter(input);
         let (tx, mut rx) = mpsc::channel(4);
-        let (_trigger, shutdown) = crate::runtime::AgentShutdown::channel();
+        let (_trigger, shutdown) = AgentShutdown::channel();
 
         stream_device_events(stream, tx, shutdown).await.unwrap();
 
@@ -848,7 +848,7 @@ mod tests {
         let stream =
             futures_util::stream::iter(vec![Err(std::io::Error::from_raw_os_error(libc::ENODEV))]);
         let (tx, _) = mpsc::channel(1);
-        let (_trigger, shutdown) = crate::runtime::AgentShutdown::channel();
+        let (_trigger, shutdown) = AgentShutdown::channel();
 
         let result = stream_device_events(stream, tx, shutdown).await;
 
@@ -894,7 +894,7 @@ mod tests {
             &address.port().to_string(),
         );
 
-        let (_shutdown_trigger, shutdown) = crate::runtime::AgentShutdown::channel();
+        let (_shutdown_trigger, shutdown) = AgentShutdown::channel();
         let result = start_event_proxy_service(&AgentConfig::default(), event, shutdown);
         tokio::task::yield_now().await;
 
@@ -909,7 +909,7 @@ mod tests {
             event_config("udp", "127.0.0.1", "0"),
             event_config("tcp", "127.0.0.1", "0"),
         ];
-        let (trigger, shutdown) = crate::runtime::AgentShutdown::channel();
+        let (trigger, shutdown) = AgentShutdown::channel();
 
         let workers = start_event_proxy_services(&config, &shutdown);
 
@@ -930,7 +930,7 @@ mod tests {
         drop(listener);
         let controller =
             EventProxyController::new(event_config("tcp", "127.0.0.1", &port).transport);
-        let (trigger, mut shutdown) = crate::runtime::AgentShutdown::channel();
+        let (trigger, mut shutdown) = AgentShutdown::channel();
         let worker =
             tokio::spawn(async move { controller.wait_for_consumer(None, &mut shutdown).await });
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -946,7 +946,7 @@ mod tests {
     #[tokio::test]
     async fn event_reader_drain_polls_stream_while_joining_reader() {
         let (tx, rx) = mpsc::channel(1);
-        let (_trigger, shutdown) = crate::runtime::AgentShutdown::channel();
+        let (_trigger, shutdown) = AgentShutdown::channel();
         let reader = tokio::spawn(stream_device_events(
             futures_util::stream::iter(vec![
                 Ok(event(evdev::EventType::KEY.0, KeyCode::BTN_LEFT.0, 1)),
@@ -963,7 +963,7 @@ mod tests {
             }
             Ok(received)
         };
-        let (_trigger, mut shutdown) = crate::runtime::AgentShutdown::channel();
+        let (_trigger, mut shutdown) = AgentShutdown::channel();
 
         let response = finish_event_reader_and_rpc(reader, rpc, &mut shutdown)
             .await
@@ -975,7 +975,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_cancels_reader_blocked_on_full_channel_and_drains_rpc() {
         let (tx, mut rx) = mpsc::channel(1);
-        let (trigger, mut shutdown) = crate::runtime::AgentShutdown::channel();
+        let (trigger, mut shutdown) = AgentShutdown::channel();
         let reader = tokio::spawn(stream_device_events(
             futures_util::stream::iter(vec![
                 Ok(event(evdev::EventType::KEY.0, KeyCode::BTN_LEFT.0, 1)),
@@ -1011,7 +1011,7 @@ mod tests {
 
     #[tokio::test]
     async fn shutdown_interrupts_event_producer_retry_delay() {
-        let (trigger, mut shutdown) = crate::runtime::AgentShutdown::channel();
+        let (trigger, mut shutdown) = AgentShutdown::channel();
         let waiter = tokio::spawn(async move { wait_event_producer_retry(&mut shutdown).await });
         tokio::time::sleep(Duration::from_millis(20)).await;
         trigger.trigger();

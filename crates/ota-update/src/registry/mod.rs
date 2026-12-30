@@ -21,6 +21,7 @@ use crate::image::manifest::Manifest;
 use crate::lock::UpdateLock;
 pub use media_type::MediaType;
 pub use oci_client::client::ClientProtocol;
+use progress::RegistryEvent;
 pub use types::{TaggedReference, UntaggedReference};
 
 fn notify<T>(feedback: Option<&Sender<T>>, event: T) {
@@ -90,7 +91,7 @@ pub struct PruneOptions {
 
 pub(crate) async fn discover_updates(
     options: &DiscoverOptions,
-    feedback: Option<&Sender<progress::RegistryEvent>>,
+    feedback: Option<&Sender<RegistryEvent>>,
     ct: Option<CancellationToken>,
 ) -> anyhow::Result<Vec<AvailableUpdate>> {
     let client = oras::build_client(options.client_protocol.clone());
@@ -105,7 +106,7 @@ pub(crate) async fn discover_updates(
     let total = tags.len();
     notify(
         feedback,
-        progress::RegistryEvent::DiscoverStarted {
+        RegistryEvent::DiscoverStarted {
             reference: options.reference.to_string(),
             total,
         },
@@ -118,7 +119,7 @@ pub(crate) async fn discover_updates(
         let repository = tag_ref.repository_path();
         notify(
             feedback,
-            progress::RegistryEvent::TagDiscovered {
+            RegistryEvent::TagDiscovered {
                 repository: repository.clone(),
                 tag: tag.clone(),
                 current,
@@ -136,7 +137,7 @@ pub(crate) async fn discover_updates(
             Ok(Err(err)) if err.is::<oras::CancellationError>() => {
                 notify(
                     feedback,
-                    progress::RegistryEvent::Cancelled {
+                    RegistryEvent::Cancelled {
                         stage: "discover-manifest".to_string(),
                     },
                 );
@@ -151,7 +152,7 @@ pub(crate) async fn discover_updates(
 
         notify(
             feedback,
-            progress::RegistryEvent::ManifestFetched {
+            RegistryEvent::ManifestFetched {
                 repository: remote.repository.clone(),
                 tag: remote.tag.clone(),
                 current,
@@ -167,7 +168,7 @@ pub(crate) async fn discover_updates(
         });
     }
 
-    notify(feedback, progress::RegistryEvent::Done);
+    notify(feedback, RegistryEvent::Done);
     Ok(updates)
 }
 
@@ -180,7 +181,7 @@ pub(crate) async fn discover_updates(
 #[allow(clippy::too_many_lines)]
 pub async fn pull_update(
     options: &PullOptions,
-    feedback: Option<&Sender<progress::RegistryEvent>>,
+    feedback: Option<&Sender<RegistryEvent>>,
     ct: Option<CancellationToken>,
 ) -> anyhow::Result<PullResult> {
     let ct = ct.as_ref();
@@ -204,7 +205,7 @@ pub async fn pull_update(
 
     notify(
         feedback,
-        progress::RegistryEvent::PullStarted {
+        RegistryEvent::PullStarted {
             reference: options.reference.to_string(),
             destination: output_dir.display().to_string(),
         },
@@ -224,7 +225,7 @@ pub async fn pull_update(
         Err(err) if err.is::<oras::CancellationError>() => {
             notify(
                 feedback,
-                progress::RegistryEvent::Cancelled {
+                RegistryEvent::Cancelled {
                     stage: "fetch-manifest".to_string(),
                 },
             );
@@ -260,7 +261,7 @@ pub async fn pull_update(
             |downloaded, total| {
                 notify(
                     feedback,
-                    progress::RegistryEvent::BlobDownloading {
+                    RegistryEvent::BlobDownloading {
                         digest: binding.digest.clone(),
                         downloaded,
                         total,
@@ -275,7 +276,7 @@ pub async fn pull_update(
             Err(err) if err.is::<oras::CancellationError>() => {
                 notify(
                     feedback,
-                    progress::RegistryEvent::Cancelled {
+                    RegistryEvent::Cancelled {
                         stage: format!("blob-download:{}", binding.digest),
                     },
                 );
@@ -292,7 +293,7 @@ pub async fn pull_update(
             .with_context(|| format!("renaming {} to {}", part.display(), local.display()))?;
         notify(
             feedback,
-            progress::RegistryEvent::BlobVerified {
+            RegistryEvent::BlobVerified {
                 digest: binding.digest.clone(),
             },
         );
@@ -315,7 +316,7 @@ pub async fn pull_update(
         .with_context(|| format!("writing manifest file {}", manifest_path.display()))?;
     notify(
         feedback,
-        progress::RegistryEvent::ManifestWritten {
+        RegistryEvent::ManifestWritten {
             path: manifest_path.clone(),
         },
     );
@@ -335,7 +336,7 @@ pub async fn pull_update(
 
     println!("manifest path: {}", manifest_path.display());
 
-    notify(feedback, progress::RegistryEvent::Done);
+    notify(feedback, RegistryEvent::Done);
 
     Ok(PullResult {
         output_dir,
@@ -347,7 +348,7 @@ pub(crate) async fn fetch_changelog(
     reference: &TaggedReference,
     credentials: &RegistryCredentials,
     client_protocol: ClientProtocol,
-    feedback: Option<&Sender<progress::RegistryEvent>>,
+    feedback: Option<&Sender<RegistryEvent>>,
     ct: Option<CancellationToken>,
 ) -> anyhow::Result<String> {
     let client = oras::build_client(client_protocol);
@@ -369,7 +370,7 @@ pub(crate) async fn fetch_changelog(
     .context("changelog timeout while downloading blob")??;
     notify(
         feedback,
-        progress::RegistryEvent::ChangelogFetched { bytes: bytes.len() },
+        RegistryEvent::ChangelogFetched { bytes: bytes.len() },
     );
     String::from_utf8(bytes).context("changelog blob is not valid UTF-8")
 }
@@ -434,7 +435,7 @@ pub async fn push_update(options: &PushOptions) -> anyhow::Result<PushResult> {
 /// Fails if the local update cannot be accessed or accessing the registry fails.
 pub async fn push_update_with_feedback(
     options: &PushOptions,
-    feedback: Option<&Sender<progress::RegistryEvent>>,
+    feedback: Option<&Sender<RegistryEvent>>,
 ) -> anyhow::Result<PushResult> {
     let config_bytes = tokio::fs::read(&options.manifest_path)
         .await
@@ -498,7 +499,7 @@ pub async fn push_update_with_feedback(
 
     notify(
         feedback,
-        progress::RegistryEvent::ManifestPushed {
+        RegistryEvent::ManifestPushed {
             reference: options.reference.to_string(),
             manifest_url: pushed.clone(),
             digest: remote.manifest_digest.clone(),
