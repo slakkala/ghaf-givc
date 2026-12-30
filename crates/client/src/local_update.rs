@@ -14,12 +14,6 @@ use tonic::transport::Channel;
 use crate::error::StatusWrapExt;
 use crate::stream::check_trailers;
 
-fn import_request(payload: Payload) -> pb::LocalImportRequest {
-    pb::LocalImportRequest {
-        payload: Some(payload),
-    }
-}
-
 pub(crate) async fn import<F>(
     mut client: AdminServiceClient<Channel>,
     manifest: &Path,
@@ -46,8 +40,7 @@ where
         signature: hex::encode(&signature),
     };
     let (send, receive) = mpsc::channel(2);
-    send.send(import_request(Payload::Metadata(metadata)))
-        .await?;
+    send.send(Payload::Metadata(metadata).into()).await?;
     let mut response = client
         .import_bundle(ReceiverStream::new(receive))
         .await
@@ -82,7 +75,7 @@ where
                 let limit = ChunkSize::min64(remaining);
                 let count = file.read(&mut buffer[..limit]).await?;
                 ensure!(count != 0, "artifact truncated: {}", artifact.name);
-                send.send(import_request(Payload::Data(buffer[..count].to_vec())))
+                send.send(Payload::Data(buffer[..count].to_vec()).into())
                     .await?;
                 remaining -= count as u64;
             }
@@ -91,7 +84,7 @@ where
                 "artifact grew during import"
             );
         }
-        send.send(import_request(Payload::Finish(true))).await?;
+        send.send(Payload::Finish(true).into()).await?;
         drop(send);
         Ok(())
     };

@@ -45,6 +45,14 @@ pub mod pb {
     pub mod update {
         use serde::{Deserialize, Serialize};
         tonic::include_proto!("update");
+
+        impl From<local_import_request::Payload> for LocalImportRequest {
+            fn from(payload: local_import_request::Payload) -> Self {
+                Self {
+                    payload: Some(payload),
+                }
+            }
+        }
     }
     pub mod hwid {
         tonic::include_proto!("hwid");
