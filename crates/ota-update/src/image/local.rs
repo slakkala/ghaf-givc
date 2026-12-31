@@ -25,6 +25,7 @@ pub const GROUP_OTHER_MASK: u32 = 0o077;
 // Bound abandoned uploads even when the GUI loses the opaque candidate ID.
 const MAX_IMPORTS: usize = 2;
 const IMPORT_LIFETIME: Duration = Duration::from_hours(24);
+const MAX_MANIFEST_BYTES: usize = MAX_MANIFEST * 6 + 1024;
 
 fn import_lock(root: &Path, id: &str) -> anyhow::Result<crate::lock::UpdateLock> {
     crate::lock::UpdateLock::acquire(root.join(format!("import-{id}.lock")), "local-import")
@@ -146,7 +147,7 @@ fn private_dir(path: &Path) -> anyhow::Result<()> {
 pub fn read_metadata(input: &mut impl BufRead) -> anyhow::Result<LocalMetadata> {
     let mut line = Vec::new();
     input
-        .take((MAX_MANIFEST * 6 + 1024) as u64)
+        .take(MAX_MANIFEST_BYTES as u64)
         .read_until(b'\n', &mut line)?;
     ensure!(
         line.last() == Some(&b'\n'),
@@ -394,7 +395,7 @@ pub async fn accept(
     let metadata: LocalMetadata =
         serde_json::from_slice(&givc_common::update_bundle::read_bounded(
             regular_file(&directory(&admission)?, "metadata.json")?,
-            MAX_MANIFEST * 6 + 1024,
+            MAX_MANIFEST_BYTES,
         )?)?;
     let authenticated = authenticate(&metadata, validation)?;
     let candidate = authenticated.describe(id)?;
